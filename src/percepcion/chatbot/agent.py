@@ -243,7 +243,8 @@ def clean_voice(text: str, evidence: list[dict[str, Any]] | None = None) -> tupl
              + ("…" if b.endswith("…") else "" if b.endswith(("!", "?")) else ".")
              for b, cs in bullets] or [f"- {NO_EVIDENCE}."]
     if opportunity:
-        lines.append(f"Oportunidad: {opportunity[0].upper()}{opportunity[1:]}.")
+        # Línea en blanco: en Markdown, sin ella la oportunidad se pega a la última viñeta.
+        lines += ["", f"**Oportunidad:** {opportunity[0].upper()}{opportunity[1:]}."]
     return "\n".join(lines), dropped
 
 

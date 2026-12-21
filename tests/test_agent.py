@@ -113,7 +113,8 @@ Oportunidad: Otra cosa."""
     assert out.splitlines() == [
         "- Los clientes destacan la buena atención [1][3].",
         "- Un cliente celebra la campaña [2][5].",
-        "Oportunidad: Hacer más campañas.",
+        "",
+        "**Oportunidad:** Hacer más campañas.",
     ]
 
 

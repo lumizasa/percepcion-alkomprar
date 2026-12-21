@@ -95,14 +95,16 @@ with tab_dash:
     stats = analytics.summarize(sub)
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Registros", f"{stats['registros']:,}")
+    c1.metric("Opiniones (sin publicaciones de la marca)", f"{stats['registros']:,}",
+              help=f"Además hay {stats['publicaciones_marca']:,} publicaciones de la marca, que no cuentan como percepción.")
     c2.metric("Índice neto de sentimiento", stats["indice_neto"], help="% positivos − % negativos")
     c3.metric("% negativos", f"{stats['sentimiento_pct'].get('negativo', 0)}%")
     c4.metric("Calificación apps", stats["calificacion_promedio"] or "—")
 
-    monthly = (sub.groupby(["mes", "sentimiento"]).size().reset_index(name="registros"))
+    voice = sub[sub["tipo"] != "marca"] if "tipo" in sub.columns else sub  # misma base que los indicadores
+    monthly = (voice.groupby(["mes", "sentimiento"]).size().reset_index(name="registros"))
     fig = px.bar(monthly, x="mes", y="registros", color="sentimiento", color_discrete_map=COLORS,
-                 title="Volumen y sentimiento por mes")
+                 title="Opiniones y sentimiento por mes (sin publicaciones de la marca)")
     fig.update_xaxes(dtick=1, title="Mes")
     st.plotly_chart(fig, use_container_width=True)
 
