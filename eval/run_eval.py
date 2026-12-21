@@ -52,6 +52,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--judge", action="store_true")
     ap.add_argument("--parser-only", action="store_true")
+    ap.add_argument("--judge-model", default=None, help="Modelo juez (por defecto, el mismo del chatbot)")
     args = ap.parse_args()
     setup_logging("WARNING")
     s = get_settings()
@@ -60,6 +61,11 @@ def main() -> None:
 
     rows = []
     agent = None if args.parser_only else PerceptionAgent(s)
+    judge = None
+    if agent and args.judge:
+        from percepcion.chatbot.llm import OllamaClient
+
+        judge = OllamaClient(s.ollama_host, args.judge_model or s.llm_model, s.embedding_model, 0.0)
     for c in cases:
         print(f"... {c['id']}", flush=True)
         p = parse(c["question"], periods, s.n_months)
@@ -74,7 +80,7 @@ def main() -> None:
                     if (ans.cited_ids or ans.invalid_citations) else None,
                     "latencia_s": ans.latency_s, "error": ans.error, "respuesta": ans.text}
             if args.judge and ans.evidence:
-                score = agent.llm.chat("Eres un evaluador estricto.", JUDGE.format(
+                score = judge.chat("Eres un evaluador estricto.", JUDGE.format(
                     q=c["question"], stats=json.dumps(ans.stats, ensure_ascii=False)[:3000],
                     ev="\n".join(e["texto"][:200] for e in ans.evidence), a=ans.text))
                 digit = next((ch for ch in score if ch in "12345"), None)
@@ -85,7 +91,8 @@ def main() -> None:
         vals = [r[key] for r in rows if r.get(key) is not None]
         return round(100 * sum(vals) / len(vals), 1) if vals else None
 
-    summary = {"fecha": datetime.now().isoformat(timespec="seconds"), "modelo": s.llm_model, "casos": len(rows),
+    summary = {"fecha": datetime.now().isoformat(timespec="seconds"), "modelo": s.llm_model,
+               "juez": (args.judge_model or s.llm_model) if args.judge else None, "casos": len(rows),
                "filtro_meses_pct": pct("meses_ok"), "intencion_pct": pct("intencion_ok")}
     if agent:
         lat = sorted(r["latencia_s"] for r in rows)
@@ -96,8 +103,8 @@ def main() -> None:
         if judged:
             summary["juez_promedio_1a5"] = round(statistics.mean(judged), 2)
 
-    out = HERE / "resultados"
-    out.mkdir(exist_ok=True)
+    out = HERE / "resultados" / s.llm_model.replace(":", "_")
+    out.mkdir(parents=True, exist_ok=True)
     (out / "resumen.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
     (out / "detalle.json").write_text(json.dumps(rows, indent=2, ensure_ascii=False, default=str),
                                      encoding="utf-8")
