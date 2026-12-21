@@ -36,9 +36,13 @@ def test_process_end_to_end(settings):
         {"id": "6", "source": "youtube", "text": "Excelente, ya compré mi tv", "author": "Cris",
          "published_at": "2026-11-16T08:00:00", "rating": None, "engagement": 4, "url": "x", "title": None,
          "source_detail": "Alkomprar", "extra": {"tipo": "comentario", "video": "Black Friday Alkomprar"}},
+        {"id": "7", "source": "youtube", "text": "¡Gracias! Te esperamos con envío gratis", "author": "Alkomprar",
+         "published_at": "2026-11-16T09:00:00", "rating": None, "engagement": 0, "url": "y", "title": None,
+         "source_detail": "Alkomprar", "extra": {"tipo": "respuesta_marca", "video": "Black Friday Alkomprar"}},
     ])
     df = pipeline.process(settings, sentiment_backend="lexicon")
-    assert len(df) == 4  # sale la reseña vieja y la noticia de vuelos (no menciona la empresa)
+    assert len(df) == 5  # sale la reseña vieja y la noticia de vuelos (no menciona la empresa)
+    assert (df[df["tipo"] == "marca"]["quejas"].map(len) == 0).all()  # la marca no genera quejas
     assert set(df["tipo"]) == {"opinion_cliente", "medio", "marca"}
     assert df["autor_hash"].isna().sum() == 1  # la noticia no tiene autor
     assert "<i>" not in " ".join(df["text"])

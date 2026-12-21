@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable
@@ -20,6 +21,12 @@ from typing import Any, TypeVar
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
+_SECRET_RE = re.compile(r"(key=)[^&\s'\"]+", re.IGNORECASE)
+
+
+def redact(message: object) -> str:
+    """Oculta claves de API que puedan venir en URLs de mensajes de error."""
+    return _SECRET_RE.sub(r"\1***", str(message))
 
 
 @dataclass
@@ -32,6 +39,7 @@ class RawRecord:
     author: str | None = None  # se anonimiza en el procesamiento
     rating: float | None = None  # estrellas (reseñas de apps)
     engagement: int | None = None  # likes / votos / "útil"
+    views: int | None = None  # alcance (reproducciones), cuando la fuente lo publica
     source_detail: str | None = None  # app, subreddit, medio de noticias...
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -57,9 +65,9 @@ def with_retries(fn: Callable[[], T], *, attempts: int = 3, backoff_s: float = 2
         except Exception as exc:  # noqa: BLE001 - registramos y reintentamos
             last_exc = exc
             wait = backoff_s * 2 ** (i - 1)
-            logger.warning("Fallo %s (intento %d/%d): %s. Reintento en %.0fs", what, i, attempts, exc, wait)
+            logger.warning("Fallo %s (intento %d/%d): %s. Reintento en %.0fs", what, i, attempts, redact(exc), wait)
             time.sleep(wait)
-    raise RuntimeError(f"No se pudo completar {what} tras {attempts} intentos") from last_exc
+    raise RuntimeError(f"No se pudo completar {what} tras {attempts} intentos: {redact(last_exc)}") from None
 
 
 class BaseCollector(ABC):
@@ -81,8 +89,8 @@ class BaseCollector(ABC):
         try:
             records = list(self.fetch(since))
         except Exception as exc:  # noqa: BLE001
-            logger.error("Recolector %s falló: %s", self.name, exc)
-            return 0, str(exc)
+            logger.error("Recolector %s falló: %s", self.name, redact(exc))
+            return 0, redact(exc)
         seen: set[str] = set()
         with out_path.open("w", encoding="utf-8") as f:
             for r in records:

@@ -59,7 +59,7 @@ REVIEW_SOURCES = ["google_play", "app_store", "google_maps", "manual"]
 def _tipo(source: str, extra: object) -> str:
     """Quién habla: cliente, medio, marca o tercero (creador de contenido)."""
     t = extra.get("tipo") if isinstance(extra, dict) else None
-    if t == "publicacion_marca":
+    if t in ("publicacion_marca", "respuesta_marca"):
         return "marca"
     if source == "google_news":
         return "medio"
@@ -107,8 +107,8 @@ def process(s: Settings, sentiment_backend: str = "auto") -> pd.DataFrame:
 
     # Relevancia: noticias y Reddit deben mencionar la empresa (o ser comentarios de un hilo que la menciona).
     is_review = df["source"].isin(REVIEW_SOURCES)
-    is_thread_comment = df["extra"].map(lambda e: isinstance(e, dict) and e.get("tipo") in ("comentario",
-                                                                                          "publicacion_marca"))
+    is_thread_comment = df["extra"].map(lambda e: isinstance(e, dict) and e.get("tipo") in (
+        "comentario", "publicacion_marca", "respuesta_marca"))
     relevant = is_review | is_thread_comment | (df["title"].fillna("") + " " + df["text"]).map(
         lambda t: clean.mentions_company(t, s.search_terms))
     df = df[relevant]
@@ -130,9 +130,14 @@ def process(s: Settings, sentiment_backend: str = "auto") -> pd.DataFrame:
     tags = [tag(t, sent, ctx) for t, sent, ctx in zip(df["text"], df["sentimiento"], df["contexto"], strict=True)]
     for key in ("categorias", "promociones", "marcas", "quejas"):
         df[key] = [t[key] for t in tags]
+    # La marca no se queja de sí misma: "envío gratis" en un anuncio no es una queja de entregas.
+    df.loc[df["tipo"] == "marca", "quejas"] = pd.Series([[]] * int((df["tipo"] == "marca").sum()),
+                                                        index=df.index[df["tipo"] == "marca"])
+    if "views" not in df.columns:
+        df["views"] = None
 
     cols = ["id", "source", "source_detail", "tipo", "contexto", "published_at", "mes", "mes_nombre", "temporada", "title", "text",
-            "url", "rating", "engagement", "autor_hash", "sentimiento", "sentimiento_score", "sentimiento_modelo",
+            "url", "rating", "engagement", "views", "autor_hash", "sentimiento", "sentimiento_score", "sentimiento_modelo",
             "categorias", "promociones", "marcas", "quejas"]
     df = df[cols].sort_values("published_at").reset_index(drop=True)
 

@@ -35,6 +35,7 @@ class YouTubeCollector(BaseCollector):
         self.handles = channel_handles
         self.max_search_pages = max_search_pages
         self.max_comment_pages = max_comment_pages
+        self.brand_channel_ids: set[str] = set()
 
     # -------------------------------------------------------------- API helpers
     def _get(self, endpoint: str, **params) -> dict:
@@ -54,6 +55,7 @@ class YouTubeCollector(BaseCollector):
             if not ch.get("items"):
                 logger.warning("Canal %s no encontrado", handle)
                 continue
+            self.brand_channel_ids.add(ch["items"][0]["id"])
             playlist = ch["items"][0]["contentDetails"]["relatedPlaylists"]["uploads"]
             token = None
             while True:
@@ -102,7 +104,8 @@ class YouTubeCollector(BaseCollector):
                 text=f"{sn.get('title', '')}. {sn.get('description', '')[:600]}", published_at=published, url=url,
                 author=sn.get("channelTitle"),
                 engagement=int(st.get("likeCount", 0)) + int(st.get("commentCount", 0)),
-                extra={"tipo": "publicacion_marca" if is_brand else "video", "vistas": int(st.get("viewCount", 0))},
+                extra={"tipo": "publicacion_marca" if is_brand else "video"},
+                views=int(st.get("viewCount", 0)),
             )
         token = None
         for _ in range(self.max_comment_pages):
@@ -115,11 +118,14 @@ class YouTubeCollector(BaseCollector):
                     ts = _parse_ts(cs["publishedAt"])
                     if ts < since:
                         continue
+                    author_channel = cs.get("authorChannelId", {}).get("value")
+                    by_brand = author_channel in self.brand_channel_ids
                     yield RawRecord(
                         source=self.name, source_detail=sn.get("channelTitle"), text=cs.get("textDisplay", ""),
                         published_at=ts, url=f"{url}&lc={c['id']}", author=cs.get("authorDisplayName"),
                         engagement=int(cs.get("likeCount", 0)),
-                        extra={"tipo": "comentario", "video": sn.get("title"), "video_de_marca": is_brand},
+                        extra={"tipo": "respuesta_marca" if by_brand else "comentario", "video": sn.get("title"),
+                               "video_de_marca": is_brand},
                     )
             token = page.get("nextPageToken")
             if not token:

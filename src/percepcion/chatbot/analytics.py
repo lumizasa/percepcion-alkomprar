@@ -17,16 +17,24 @@ def filter_months(df: pd.DataFrame, months: list[int]) -> pd.DataFrame:
 
 
 def _explode_counts(df: pd.DataFrame, col: str, top: int = 8) -> list[dict[str, Any]]:
+    """Menciones, alcance e interacción por tema; el % de sentimiento solo con voz del cliente."""
     rows = []
-    exploded = df[["id", col, "sentimiento", "engagement"]].explode(col).dropna(subset=[col])
+    df = df.copy()
+    if "tipo" not in df.columns:
+        df["tipo"] = "opinion_cliente"
+    if "views" not in df.columns:
+        df["views"] = 0
+    exploded = df[["id", col, "sentimiento", "engagement", "views", "tipo"]].explode(col).dropna(subset=[col])
     for label, g in exploded.groupby(col):
-        n = len(g)
+        voice = g[g["tipo"] != "marca"]
         rows.append({
             "tema": label,
-            "menciones": n,
-            "interaccion": int(g["engagement"].fillna(0).sum()),
-            "pct_positivo": round(100 * (g["sentimiento"] == "positivo").mean(), 1),
-            "pct_negativo": round(100 * (g["sentimiento"] == "negativo").mean(), 1),
+            "menciones": len(g),
+            "menciones_clientes": len(voice),
+            "alcance_vistas": int(pd.to_numeric(g["views"], errors="coerce").fillna(0).sum()),
+            "interaccion": int(pd.to_numeric(g["engagement"], errors="coerce").fillna(0).sum()),
+            "pct_positivo": round(100 * (voice["sentimiento"] == "positivo").mean(), 1) if len(voice) else None,
+            "pct_negativo": round(100 * (voice["sentimiento"] == "negativo").mean(), 1) if len(voice) else None,
         })
     return sorted(rows, key=lambda r: r["menciones"], reverse=True)[:top]
 
@@ -69,11 +77,11 @@ def summarize(df: pd.DataFrame) -> dict[str, Any]:
         "indice_neto": net_sentiment(df),
         "calificacion_promedio": round(float(ratings.mean()), 2) if len(ratings) else None,
         "por_mes": by_month,
-        "categorias": _explode_counts(df, "categorias"),
+        "categorias": _explode_counts(full, "categorias"),
         "promociones": sorted(_explode_counts(full, "promociones", top=10), key=lambda r: r["interaccion"],
                               reverse=True),
         "quejas": _explode_counts(df[df["sentimiento"] != "positivo"], "quejas"),
-        "marcas": _explode_counts(df, "marcas"),
+        "marcas": _explode_counts(full, "marcas"),
     }
 
 
@@ -93,6 +101,7 @@ def stats_to_text(stats: dict[str, Any]) -> str:
                        ("quejas", "Motivos de queja (comentarios no positivos)"), ("marcas", "Marcas")]:
         if stats[key]:
             lines.append(f"{title}: " + "; ".join(
-                f"{r['tema']} ({r['menciones']} menciones, interacción {r['interaccion']}, "
-                f"{r['pct_positivo']}% pos / {r['pct_negativo']}% neg)" for r in stats[key]))
+                f"{r['tema']} ({r['menciones']} menciones, {r['menciones_clientes']} de clientes, "
+                f"alcance {r['alcance_vistas']} vistas, interacción {r['interaccion']}, "
+                f"sentimiento clientes {r['pct_positivo']}% pos / {r['pct_negativo']}% neg)" for r in stats[key]))
     return "\n".join(lines)

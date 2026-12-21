@@ -6,3 +6,5 @@ __pycache__/
 .env
 logs/*.jsonl
 data/processed/chroma/
+data/raw/*.jsonl
+data/raw/manual/

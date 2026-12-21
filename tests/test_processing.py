@@ -65,3 +65,10 @@ def test_normalize_strips_html_tags():
 
 def test_promotion_detected_from_video_context():
     assert "Black Friday" in tag("Ya compré el mío, buenísimo", "positivo", "Black Friday Alkomprar 2026")["promociones"]
+
+
+def test_api_keys_are_redacted_from_errors():
+    from percepcion.collectors.base import redact
+
+    msg = redact("403 for url: https://www.googleapis.com/youtube/v3/search?q=x&key=AIzaSECRET123&part=id")
+    assert "AIzaSECRET123" not in msg and "key=***" in msg
