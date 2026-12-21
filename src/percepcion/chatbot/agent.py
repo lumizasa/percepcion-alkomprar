@@ -254,7 +254,7 @@ def cited_quotes(text: str, evidence: list[dict[str, Any]], width: int = 140) ->
     for r in refs:
         e = evidence[r - 1]
         frag = e["texto"] if len(e["texto"]) <= width else e["texto"][:width].rsplit(" ", 1)[0] + "…"
-        out.append(f"[{r}] {e['fecha']}, {SOURCE_NAMES.get(e['fuente'], e['fuente'])}: \"{frag}\"")
+        out.append(f"- [{r}] {e['fecha']}, {SOURCE_NAMES.get(e['fuente'], e['fuente'])}: \"{frag}\"")
     return "\n".join(out)
 
 

@@ -7,8 +7,7 @@ services:
     image: ollama/ollama:latest
     volumes:
       - ollama_models:/root/.ollama
-    ports:
-      - "11434:11434"
+    # Sin puerto publicado: la app lo alcanza por la red interna y no choca con un Ollama instalado en el PC.
     healthcheck:
       test: ["CMD", "ollama", "list"]
       interval: 10s
@@ -37,6 +36,8 @@ services:
         required: false
     environment:
       PERCEPCION_OLLAMA_HOST: http://ollama:11434
+      PERCEPCION_DATA_DIR: /app/data
+      PERCEPCION_LOGS_DIR: /app/logs
     ports:
       - "8501:8501"
     volumes:

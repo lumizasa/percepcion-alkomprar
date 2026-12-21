@@ -66,13 +66,18 @@ Cada registro se clasifica por **voz**: `marca` (publicaciones y respuestas del 
 
 ### Opción A — Docker (recomendada)
 
-Requisitos: Docker Desktop (o Podman) y ~6 GB libres para modelos.
+Requisitos: Docker Desktop (o Podman), 16 GB de RAM y ~12 GB libres en disco (imagen de Ollama 8,6 GB, app 1,5 GB y
+modelos 2,2 GB). En Windows, Docker Desktop necesita WSL2.
 
 ```bash
 cp .env.example .env            # opcional: ajustar modelo, empresa o periodo
 docker compose up --build       # la primera vez descarga los modelos de Ollama
 # abrir http://localhost:8501
 ```
+
+La primera vez, la descarga de modelos tarda unos 10 minutos y la primera pregunta unos 3 minutos mientras el modelo se
+carga en memoria (CPU); después, cada respuesta tarda entre 15 y 20 segundos. El contenedor de Ollama no publica el
+puerto 11434, así que puede convivir con un Ollama instalado en el equipo.
 
 La base procesada (`data/processed`) viene incluida. Para generar el índice vectorial dentro del contenedor:
 
