@@ -70,13 +70,17 @@ def _tipo(source: str, extra: object) -> str:
 
 def collect(s: Settings, only: list[str] | None = None) -> dict:
     since = window_start(s.period_end, s.n_months)
-    report = {"since": since.isoformat(), "run_at": datetime.now().isoformat(timespec="seconds"), "sources": {}}
+    report_path = s.raw_dir / "reporte_recoleccion.json"
+    # Con --only se actualizan solo esas fuentes y se conserva el resto del reporte.
+    previous = json.loads(report_path.read_text(encoding="utf-8")) if only and report_path.exists() else {}
+    report = {"since": since.isoformat(), "sources": previous.get("sources", {})}
+    run_at = datetime.now().isoformat(timespec="seconds")
     for c in build_collectors(s):
         if only and c.name not in only:
             continue
         n, err = c.run(since, s.raw_dir)
-        report["sources"][c.name] = {"registros": n, "error": err}
-    (s.raw_dir / "reporte_recoleccion.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
+        report["sources"][c.name] = {"registros": n, "error": err, "run_at": run_at}
+    report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     return report
 
 
