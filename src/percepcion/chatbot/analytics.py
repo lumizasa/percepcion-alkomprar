@@ -93,6 +93,52 @@ def interpret_net(value: float) -> str:
     return "percepción equilibrada (ni positiva ni negativa)"
 
 
+def fmt_num(n: float | None) -> str:
+    """Cifras legibles y sin ambigüedad de separadores para el LLM: 2,8 millones; 162 mil; 609."""
+    if n is None:
+        return "sin dato"
+    n = float(n)
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f} millones".replace(".", ",")
+    if n >= 10_000:
+        return f"{n / 1000:.0f} mil"
+    return f"{n:.0f}"
+
+
+def _small(n: int) -> str:
+    return f" (muestra pequeña: {n} opiniones)" if n < 5 else ""
+
+
+def key_facts(stats: dict[str, Any], intents: list[str]) -> list[str]:
+    """Conclusiones cuantitativas calculadas en código: el LLM las redacta, no las deduce."""
+    facts = [(f"Percepción del periodo: {interpret_net(stats['indice_neto'])} (índice neto {stats['indice_neto']}; "
+             f"base {stats['registros']} opiniones)")]
+    if "quejas" in intents and stats["quejas"]:
+        top = stats["quejas"][0]
+        facts.append(f"Motivo de queja más mencionado: {top['tema']} ({top['menciones']} menciones)")
+    if "promociones" in intents and stats["promociones"]:
+        top = stats["promociones"][0]
+        rate = 1000 * top["interaccion"] / top["alcance_vistas"] if top["alcance_vistas"] else 0
+        facts.append(f"Campaña o promoción con MÁS interacción: {top['tema']} ({fmt_num(top['interaccion'])} "
+                     f"interacciones, {fmt_num(top['alcance_vistas'])} vistas, {rate:.1f} por cada mil vistas)")
+        by_reach = max(stats["promociones"], key=lambda r: r["alcance_vistas"])
+        if by_reach["tema"] != top["tema"]:
+            facts.append(f"Promoción con MÁS alcance (vistas): {by_reach['tema']} "
+                         f"({fmt_num(by_reach['alcance_vistas'])} vistas, {fmt_num(by_reach['interaccion'])} "
+                         "interacciones)")
+    if "productos" in intents and "positivos" not in intents and stats["categorias"]:
+        top = max(stats["categorias"], key=lambda r: r["alcance_vistas"])
+        facts.append(f"Categoría con MÁS visibilidad: {top['tema']} ({fmt_num(top['alcance_vistas'])} vistas, "
+                     f"{top['menciones']} menciones)")
+    if "positivos" in intents:
+        rated = [r for r in stats["categorias"] if r["menciones_clientes"]]
+        if rated:
+            top = max(rated, key=lambda r: (r["pct_positivo"] or 0, r["menciones_clientes"]))
+            facts.append(f"Categoría mejor valorada por clientes: {top['tema']} ({top['pct_positivo']}% positivo)"
+                         f"{_small(top['menciones_clientes'])}")
+    return facts
+
+
 SECTIONS_BY_INTENT = {
     "general": ["quejas", "promociones", "categorias"],
     "quejas": ["quejas"],
@@ -106,18 +152,18 @@ TITLES = {"categorias": "Categorías de producto", "promociones": "Promociones y
 
 def stats_to_text(stats: dict[str, Any], intents: list[str] | None = None) -> str:
     """Métricas en texto compacto, solo con las secciones que la pregunta necesita."""
+    intents = intents or ["general"]
     pct = stats["sentimiento_pct"]
-    lines = [
-        f"- Opiniones analizadas (sin contar publicaciones de la marca): {stats['registros']}",
+    lines = ["HECHOS CLAVE (úsalos tal cual):"] + [f"* {f}" for f in key_facts(stats, intents)] + [
+        "DETALLE:",
         (f"- Sentimiento: {pct.get('positivo', 0)}% positivo, {pct.get('neutral', 0)}% neutral, "
         f"{pct.get('negativo', 0)}% negativo"),
-        f"- Índice neto (positivos menos negativos): {stats['indice_neto']} → {interpret_net(stats['indice_neto'])}",
     ]
     if len(stats["por_mes"]) > 1:
         lines.append("- Índice neto por mes: " + "; ".join(
             f"Mes {r['mes']}: {r['indice_neto']} ({r['registros']} opiniones)" for r in stats["por_mes"]))
     sections: list[str] = []
-    for intent in intents or ["general"]:
+    for intent in intents:
         sections += [k for k in SECTIONS_BY_INTENT.get(intent, []) if k not in sections]
     for key in sections:
         rows = stats[key][:5]
@@ -125,15 +171,15 @@ def stats_to_text(stats: dict[str, Any], intents: list[str] | None = None) -> st
             lines.append(f"- {TITLES[key]}: sin menciones en este periodo")
             continue
         if key == "promociones":
-            items = [f"{r['tema']}: {r['interaccion']} interacciones, {r['alcance_vistas']} vistas" for r in rows]
+            items = [f"{r['tema']}: {fmt_num(r['interaccion'])} interacciones y {fmt_num(r['alcance_vistas'])} vistas"
+                     for r in rows]
         elif key == "quejas":
             items = [f"{r['tema']}: {r['menciones']} menciones" for r in rows]
-        elif key == "categorias" and "positivos" in (intents or []):
+        elif key == "categorias" and "positivos" in intents:
             rows = sorted([r for r in stats[key] if r["menciones_clientes"]],
                           key=lambda r: (r["pct_positivo"] or 0), reverse=True)[:5]
-            items = [f"{r['tema']}: {r['pct_positivo']}% positivo en {r['menciones_clientes']} opiniones"
-                     for r in rows]
+            items = [f"{r['tema']}: {r['pct_positivo']}% positivo en {r['menciones_clientes']} opiniones" for r in rows]
         else:
-            items = [f"{r['tema']}: {r['menciones']} menciones, {r['alcance_vistas']} vistas" for r in rows]
+            items = [f"{r['tema']}: {r['menciones']} menciones y {fmt_num(r['alcance_vistas'])} vistas" for r in rows]
         lines.append(f"- {TITLES[key]}: " + "; ".join(items))
     return "\n".join(lines)

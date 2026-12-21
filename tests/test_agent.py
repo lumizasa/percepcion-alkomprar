@@ -72,3 +72,11 @@ def test_net_index_interpretation():
     assert analytics.interpret_net(11.8) == "percepción positiva"
     assert analytics.interpret_net(-0.9).startswith("percepción equilibrada")
     assert analytics.interpret_net(-30.4) == "percepción negativa"
+
+
+def test_key_facts_and_number_format(sample_df):
+    s = analytics.summarize(sample_df)
+    facts = analytics.key_facts(s, ["promociones", "positivos"])
+    assert any("MÁS interacción" in f for f in facts)
+    assert any("muestra pequeña" in f for f in facts)
+    assert analytics.fmt_num(2826341) == "2,8 millones" and analytics.fmt_num(162481) == "162 mil"

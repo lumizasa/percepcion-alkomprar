@@ -21,6 +21,7 @@ from pathlib import Path
 
 import yaml
 
+from percepcion.chatbot import analytics
 from percepcion.chatbot.agent import PerceptionAgent
 from percepcion.chatbot.query_parser import parse
 from percepcion.config import get_settings
@@ -29,13 +30,27 @@ from percepcion.processing.periods import build_periods
 from percepcion.storage import db
 
 HERE = Path(__file__).parent
-JUDGE = """Evalúa si la RESPUESTA está sustentada en la EVIDENCIA y las MÉTRICAS. Responde solo un número
-de 1 a 5 (5 = totalmente sustentada, sin datos inventados; 1 = mayormente inventada).
+JUDGE = """Evalúa si la RESPUESTA está sustentada en la EVIDENCIA y las MÉTRICAS y si responde la PREGUNTA.
+Revisa que cada cifra de la RESPUESTA coincida con las MÉTRICAS. Responde SOLO un dígito de 1 a 5
+(5 = responde y todo está sustentado; 3 = responde pero con algún dato impreciso; 1 = no responde o inventa).
 PREGUNTA: {q}
 MÉTRICAS: {stats}
 EVIDENCIA: {ev}
 RESPUESTA: {a}
 Número:"""
+
+
+WORDS = {"uno": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5}
+
+
+def _parse_score(text: str) -> int | None:
+    import re
+
+    m = re.search(r"\b([1-5])\b", text)
+    if m:
+        return int(m.group(1))
+    low = text.lower()
+    return next((v for w, v in WORDS.items() if w in low), None)
 
 
 def sentiment_vs_rating(df) -> dict:
@@ -81,10 +96,9 @@ def main() -> None:
                     "latencia_s": ans.latency_s, "error": ans.error, "respuesta": ans.text}
             if args.judge and ans.evidence:
                 score = judge.chat("Eres un evaluador estricto.", JUDGE.format(
-                    q=c["question"], stats=json.dumps(ans.stats, ensure_ascii=False)[:3000],
+                    q=c["question"], stats=analytics.stats_to_text(ans.stats, p.intents),
                     ev="\n".join(e["texto"][:200] for e in ans.evidence), a=ans.text))
-                digit = next((ch for ch in score if ch in "12345"), None)
-                row["juez_1a5"] = int(digit) if digit else None
+                row["juez_1a5"] = _parse_score(score)
         rows.append(row)
 
     def pct(key):
