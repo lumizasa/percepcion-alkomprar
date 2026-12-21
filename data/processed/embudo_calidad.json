@@ -1,7 +1,8 @@
 {
   "crudos": 915,
   "con_texto": 910,
-  "en_ventana": 910,
-  "relevantes": 896,
-  "sin_duplicados": 880
+  "sin_ruido": 902,
+  "en_ventana": 902,
+  "relevantes": 888,
+  "sin_duplicados": 876
 }
