@@ -1,17 +1,9 @@
 {
   "since": "2026-07-01T00:00:00",
-  "run_at": "2026-12-21T08:04:55",
+  "run_at": "2026-12-21T08:49:02",
   "sources": {
-    "google_play": {
-      "registros": 4,
-      "error": null
-    },
-    "google_news": {
-      "registros": 20,
-      "error": null
-    },
-    "youtube": {
-      "registros": 891,
+    "google_maps": {
+      "registros": 54,
       "error": null
     }
   }
