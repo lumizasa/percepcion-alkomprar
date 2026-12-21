@@ -25,9 +25,12 @@ manager. El pipeline ahora los identifica comparando el canal del autor con el c
 | Temporada 2 (oct–dic) | 46 | 17,4 % | 47,8 % | **−30,4** |
 | Mes 5 (noviembre) | 12 | 16,7 % | 58,3 % | **−41,7** |
 
-**Hallazgo 2. La percepción se deteriora en la segunda temporada.** En la Temporada 1 el balance fue neutral, sostenido
-por la conversación alrededor de la campaña del Mundial con Richard Ríos. En la Temporada 2, la de Black Days, Black
-Friday y Navidad, predominan las quejas, y noviembre es el peor mes.
+Índice neto por mes: julio **+11,8**, agosto −28,6, septiembre −15,0, octubre −21,1, noviembre **−41,7** y diciembre −33,3.
+
+**Hallazgo 2. Fuera del pico del Mundial, la percepción es negativa todos los meses.** Julio fue positivo por la
+conversación alrededor de la campaña del Mundial con Richard Ríos, pero esos comentarios hablaban del jugador, no de la
+tienda. Desde agosto el balance es negativo, y empeora en la Temporada 2 (Black Days, Black Friday y Navidad).
+Noviembre es el peor mes.
 
 ## 3. Principales quejas (comentarios no positivos de clientes)
 
