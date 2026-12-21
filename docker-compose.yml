@@ -1,0 +1,47 @@
+# Levanta todo el sistema local:  docker compose up --build
+# - ollama:      servidor de modelos local
+# - ollama-init: descarga los modelos una sola vez (queda en el volumen)
+# - app:         chatbot + tablero en http://localhost:8501
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama_models:/root/.ollama
+    ports:
+      - "11434:11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  ollama-init:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    volumes:
+      - ollama_models:/root/.ollama
+    entrypoint: ["sh", "-c", "ollama pull ${PERCEPCION_LLM_MODEL:-qwen2.5:3b} && ollama pull ${PERCEPCION_EMBEDDING_MODEL:-nomic-embed-text}"]
+    restart: "no"
+
+  app:
+    build: .
+    depends_on:
+      ollama-init:
+        condition: service_completed_successfully
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PERCEPCION_OLLAMA_HOST: http://ollama:11434
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+
+volumes:
+  ollama_models:

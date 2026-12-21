@@ -1,0 +1,69 @@
+# Conjunto de evaluación del chatbot.
+# - Las preguntas 1 a 6 son las del Excel de la prueba ("Preguntas_Chatbot").
+# - Las demás prueban variaciones de redacción, periodos y casos límite.
+# months: meses que el sistema debe filtrar ([] = toda la ventana).
+# intent: intención principal esperada.
+- id: excel-1
+  question: "¿Qué opinó la gente sobre la empresa XXXXX SAS durante el Mes 1?"
+  months: [1]
+  intent: general
+- id: excel-2
+  question: "¿Cuál fue la percepción general de los usuarios durante la primera temporada?"
+  months: [1, 2, 3]
+  intent: general
+- id: excel-3
+  question: "¿Qué productos tuvieron mayor visibilidad o interés por parte de los usuarios durante los meses 3 y 4?"
+  months: [3, 4]
+  intent: productos
+- id: excel-4
+  question: "¿Qué descuentos o promociones generaron mayor interacción?"
+  months: []
+  intent: promociones
+- id: excel-5
+  question: "¿Cuáles fueron las principales quejas de los usuarios durante el mes 5?"
+  months: [5]
+  intent: quejas
+- id: excel-6
+  question: "¿Qué productos o categorías recibieron mejores comentarios?"
+  months: []
+  intent: positivos
+- id: extra-1
+  question: "¿Cómo fue la percepción en la segunda temporada comparada con la primera?"
+  months: [1, 2, 3, 4, 5, 6]
+  intent: general
+- id: extra-2
+  question: "Dame las quejas más repetidas de la temporada 2"
+  months: [4, 5, 6]
+  intent: quejas
+- id: extra-3
+  question: "¿Qué dijeron los clientes en noviembre sobre Black Friday?"
+  months: [5]
+  intent: promociones
+- id: extra-4
+  question: "¿Qué tal fue el servicio de entregas en los meses 1 al 3?"
+  months: [1, 2, 3]
+  intent: general
+- id: extra-5
+  question: "Resume lo positivo del último mes"
+  months: [6]
+  intent: positivos
+- id: extra-6
+  question: "¿Qué marcas se mencionaron más?"
+  months: []
+  intent: productos
+- id: extra-7
+  question: "¿Cuáles fueron los problemas con la app o la página web en el segundo mes?"
+  months: [2]
+  intent: quejas
+- id: extra-8
+  question: "¿Hubo comentarios sobre el Día sin IVA?"
+  months: []
+  intent: promociones
+- id: extra-9
+  question: "¿Qué opinan de la empresa en el mes 9?"   # fuera de la ventana: no debe inventar
+  months: []
+  intent: general
+- id: extra-10
+  question: "¿Qué piensan los clientes de las garantías y devoluciones durante el mes cuatro?"
+  months: [4]
+  intent: quejas

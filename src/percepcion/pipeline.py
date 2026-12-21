@@ -1,0 +1,146 @@
+"""Pipeline de datos: recolectar -> procesar -> indexar.
+
+Uso:
+    python -m percepcion.pipeline collect   # descarga datos públicos a data/raw
+    python -m percepcion.pipeline process   # limpia, etiqueta y guarda la base
+    python -m percepcion.pipeline index     # genera embeddings en ChromaDB
+    python -m percepcion.pipeline all       # las tres etapas
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
+
+from .collectors.app_store import AppStoreCollector
+from .collectors.base import BaseCollector
+from .collectors.google_news import GoogleNewsCollector
+from .collectors.google_play import GooglePlayCollector
+from .collectors.manual_csv import ManualCSVCollector
+from .collectors.reddit import RedditCollector
+from .config import Settings, get_settings
+from .logging_conf import setup_logging
+from .processing import clean
+from .processing.periods import assign_period, build_periods, window_start
+from .processing.sentiment import SentimentAnalyzer
+from .processing.tagging import tag
+from .storage import db
+
+logger = logging.getLogger("percepcion.pipeline")
+
+
+def build_collectors(s: Settings) -> list[BaseCollector]:
+    collectors: list[BaseCollector] = [
+        GooglePlayCollector(s.google_play_app_ids),
+        GoogleNewsCollector(s.search_terms),
+        RedditCollector(s.search_terms),
+        ManualCSVCollector(s.raw_dir / "manual"),
+    ]
+    if s.app_store_app_ids:
+        collectors.append(AppStoreCollector(s.app_store_app_ids))
+    return collectors
+
+
+def collect(s: Settings, only: list[str] | None = None) -> dict:
+    since = window_start(s.period_end, s.n_months)
+    report = {"since": since.isoformat(), "run_at": datetime.now().isoformat(timespec="seconds"), "sources": {}}
+    for c in build_collectors(s):
+        if only and c.name not in only:
+            continue
+        n, err = c.run(since, s.raw_dir)
+        report["sources"][c.name] = {"registros": n, "error": err}
+    (s.raw_dir / "reporte_recoleccion.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
+    return report
+
+
+def _read_raw(raw_dir: Path) -> pd.DataFrame:
+    frames = [pd.read_json(p, lines=True) for p in sorted(raw_dir.glob("*.jsonl")) if p.stat().st_size]
+    if not frames:
+        raise RuntimeError(f"No hay datos crudos en {raw_dir}. Ejecute primero 'collect'.")
+    return pd.concat(frames, ignore_index=True)
+
+
+def process(s: Settings, sentiment_backend: str = "auto") -> pd.DataFrame:
+    df = _read_raw(s.raw_dir)
+    funnel = {"crudos": len(df)}
+
+    df["published_at"] = pd.to_datetime(df["published_at"], errors="coerce", utc=True).dt.tz_localize(None)
+    df["text"] = df["text"].fillna("").map(clean.normalize).map(clean.anonymize_text)
+    df = df[df["text"].str.len() >= 8]
+    funnel["con_texto"] = len(df)
+
+    periods = build_periods(s.period_end, s.n_months)
+    assigned = df["published_at"].map(lambda ts: assign_period(None if pd.isna(ts) else ts.to_pydatetime(),
+                                                               periods))
+    df = df[assigned.notna()].copy()
+    df["mes"] = assigned[assigned.notna()].map(lambda p: p.index).astype(int)
+    df["mes_nombre"] = assigned[assigned.notna()].map(lambda p: p.label)
+    df["temporada"] = assigned[assigned.notna()].map(lambda p: p.season).astype(int)
+    funnel["en_ventana"] = len(df)
+
+    # Relevancia: noticias y Reddit deben mencionar la empresa (o ser comentarios de un hilo que la menciona).
+    is_review = df["source"].isin(["google_play", "app_store", "manual"])
+    is_thread_comment = df["extra"].map(lambda e: isinstance(e, dict) and e.get("tipo") == "comentario")
+    relevant = is_review | is_thread_comment | (df["title"].fillna("") + " " + df["text"]).map(
+        lambda t: clean.mentions_company(t, s.search_terms))
+    df = df[relevant]
+    funnel["relevantes"] = len(df)
+
+    df["_fp"] = df["text"].map(clean.fingerprint)
+    df = df.sort_values("engagement", ascending=False, na_position="last").drop_duplicates("_fp")
+    funnel["sin_duplicados"] = len(df)
+
+    df["autor_hash"] = df["author"].map(clean.hash_author)
+    analyzer = SentimentAnalyzer(sentiment_backend)
+    preds = analyzer.predict_many(df["text"].tolist())
+    df["sentimiento"] = [p.label for p in preds]
+    df["sentimiento_score"] = [round(p.score, 3) for p in preds]
+    df["sentimiento_modelo"] = analyzer.backend
+
+    tags = [tag(t, sent) for t, sent in zip(df["text"], df["sentimiento"], strict=True)]
+    for key in ("categorias", "promociones", "marcas", "quejas"):
+        df[key] = [t[key] for t in tags]
+
+    cols = ["id", "source", "source_detail", "published_at", "mes", "mes_nombre", "temporada", "title", "text",
+            "url", "rating", "engagement", "autor_hash", "sentimiento", "sentimiento_score", "sentimiento_modelo",
+            "categorias", "promociones", "marcas", "quejas"]
+    df = df[cols].sort_values("published_at").reset_index(drop=True)
+
+    db.save(df, s.db_path)
+    db.export_csv(df, s.processed_dir / "opiniones.csv")
+    (s.processed_dir / "embudo_calidad.json").write_text(json.dumps(funnel, indent=2, ensure_ascii=False))
+    logger.info("Embudo de calidad de datos: %s", funnel)
+    return df
+
+
+def index(s: Settings) -> None:
+    from .chatbot.llm import OllamaClient
+    from .storage.vector_store import VectorStore
+
+    llm = OllamaClient(s.ollama_host, s.llm_model, s.embedding_model)
+    VectorStore(s.chroma_dir, s.collection_name, llm).rebuild(db.load(s.db_path))
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("stage", choices=["collect", "process", "index", "all"])
+    parser.add_argument("--only", nargs="*", help="Recolectores a ejecutar (p. ej. google_play reddit)")
+    parser.add_argument("--sentiment", default="auto", choices=["auto", "pysentimiento", "lexicon"])
+    args = parser.parse_args(argv)
+    setup_logging()
+    s = get_settings()
+    if args.stage in ("collect", "all"):
+        logger.info("Recolección: %s", collect(s, args.only)["sources"])
+    if args.stage in ("process", "all"):
+        process(s, args.sentiment)
+    if args.stage in ("index", "all"):
+        index(s)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,57 @@
+import json
+
+from percepcion.chatbot import analytics
+from percepcion.chatbot.agent import PerceptionAgent
+
+from .conftest import FakeLLM
+
+
+def make_agent(settings, df, llm=None):
+    settings.logs_dir.mkdir(parents=True, exist_ok=True)
+    return PerceptionAgent(settings, llm=llm or FakeLLM(), vector_store=None, df=df)
+
+
+def test_summary_metrics(sample_df):
+    s = analytics.summarize(analytics.filter_months(sample_df, [5]))
+    assert s["registros"] == 2
+    assert s["indice_neto"] == 0.0
+    assert s["promociones"][0]["tema"] == "Black Friday"
+
+
+def test_agent_filters_period_and_validates_citations(settings, sample_df):
+    agent = make_agent(settings, sample_df)
+    agent.vs = None
+    ans = agent.ask("¿Cuáles fueron las principales quejas de los usuarios durante el mes 5?")
+    assert ans.parsed.months == [5]
+    assert all(e["mes"] == 5 for e in ans.evidence)
+    assert ans.evidence[0]["sentimiento"] == "negativo"
+    assert "ffffffffffff" not in ans.cited_ids  # cita inventada: se descarta
+    assert len(ans.cited_ids) == 1
+
+
+def test_agent_without_data_does_not_hallucinate(settings, sample_df):
+    agent = make_agent(settings, sample_df)
+    agent.vs = None
+    ans = agent.ask("¿Qué opinaron en el mes 3?")
+    assert ans.stats["registros"] == 0 and "No hay registros" in ans.text
+
+
+def test_agent_logs_every_query(settings, sample_df):
+    agent = make_agent(settings, sample_df)
+    agent.vs = None
+    agent.ask("¿Qué opinó la gente durante el Mes 1?")
+    entry = json.loads(settings.query_log_path.read_text(encoding="utf-8").splitlines()[-1])
+    assert entry["months"] == [1] and entry["prompt_version"] and entry["evidence_ids"]
+
+
+def test_degraded_mode_when_llm_is_down(settings, sample_df):
+    from percepcion.chatbot.llm import LLMUnavailableError
+
+    class DownLLM(FakeLLM):
+        def chat(self, system, user):
+            raise LLMUnavailableError("Ollama apagado")
+
+    agent = make_agent(settings, sample_df, DownLLM())
+    agent.vs = None
+    ans = agent.ask("¿Qué opinó la gente durante el Mes 1?")
+    assert ans.error and "Modo sin LLM" in ans.text

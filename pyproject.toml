@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "percepcion"
+version = "1.0.0"
+description = "Análisis de sentimiento y percepción de clientes con chatbot RAG local (prueba técnica Analista Soluciones IA)"
+requires-python = ">=3.11"
+dependencies = [
+  "pandas>=2.2",
+  "pydantic-settings>=2.3",
+  "requests>=2.32",
+  "feedparser>=6.0",
+  "google-play-scraper>=1.2",
+  "chromadb>=0.5",
+  "ollama>=0.4",
+  "streamlit>=1.38",
+  "plotly>=5.22",
+  "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+nlp = ["pysentimiento>=0.7"]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"

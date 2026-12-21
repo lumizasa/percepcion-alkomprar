@@ -1,0 +1,172 @@
+"""Agente de percepción: une consulta estructurada (métricas) y RAG (evidencia).
+
+Flujo de cada pregunta:
+1. ``query_parser`` detecta meses/temporada e intención.
+2. ``analytics`` calcula métricas exactas sobre el subconjunto filtrado.
+3. ``VectorStore`` recupera los comentarios más relevantes dentro del filtro.
+4. El LLM local redacta la respuesta citando los ids de la evidencia.
+5. Se registra la traza completa en ``logs/consultas.jsonl``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+import uuid
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from typing import Any
+
+import pandas as pd
+
+from ..config import Settings
+from ..processing.periods import build_periods
+from ..storage import db
+from . import analytics
+from .llm import LLMUnavailableError, OllamaClient
+from .prompts import PROMPT_VERSION, SYSTEM, USER
+from .query_parser import ParsedQuery, parse
+
+logger = logging.getLogger(__name__)
+CITE_RE = re.compile(r"\[([0-9a-f]{12})\]")
+
+INTENT_HINTS = {
+    "quejas": "quejas reclamos problemas mala experiencia",
+    "promociones": "descuentos promociones ofertas campañas",
+    "productos": "productos interés compra",
+    "positivos": "excelente recomiendo buena experiencia",
+}
+
+
+@dataclass
+class Answer:
+    question: str
+    text: str
+    parsed: ParsedQuery
+    stats: dict[str, Any]
+    evidence: list[dict[str, Any]]
+    cited_ids: list[str]
+    latency_s: float
+    model: str
+    trace_id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
+    error: str | None = None
+
+
+class PerceptionAgent:
+    def __init__(self, settings: Settings, llm: OllamaClient | None = None, vector_store=None,
+                 df: pd.DataFrame | None = None) -> None:
+        self.settings = settings
+        self.periods = build_periods(settings.period_end, settings.n_months)
+        self.df = df if df is not None else db.load(settings.db_path)
+        self.llm = llm or OllamaClient(settings.ollama_host, settings.llm_model, settings.embedding_model,
+                                       settings.llm_temperature, settings.llm_timeout_s)
+        self.vs = vector_store
+        if self.vs is None:
+            try:
+                from ..storage.vector_store import VectorStore
+
+                self.vs = VectorStore(settings.chroma_dir, settings.collection_name, self.llm)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Índice vectorial no disponible (%s); se usará recuperación léxica.", exc)
+
+    # ------------------------------------------------------------------
+    def ask(self, question: str) -> Answer:
+        t0 = time.perf_counter()
+        parsed = parse(question, self.periods, self.settings.n_months)
+        subset = analytics.filter_months(self.df, parsed.months)
+        stats = analytics.summarize(subset)
+        evidence = self._retrieve(parsed, subset)
+        error = None
+        if subset.empty:
+            text = (f"No hay registros recolectados para {parsed.scope_label}, así que no puedo responder "
+                    "con respaldo. Sugiero ampliar las fuentes o el periodo.")
+        else:
+            try:
+                text = self.llm.chat(
+                    SYSTEM.format(company=self.settings.company_name),
+                    USER.format(question=question, scope=parsed.scope_label,
+                                stats=analytics.stats_to_text(stats), evidence=_format_evidence(evidence)),
+                )
+            except LLMUnavailableError as exc:
+                error = str(exc)
+                text = _fallback_answer(parsed, stats, evidence)
+        valid_ids = {e["id"] for e in evidence}
+        cited = [c for c in dict.fromkeys(CITE_RE.findall(text)) if c in valid_ids]
+        ans = Answer(question, text, parsed, stats, evidence, cited, round(time.perf_counter() - t0, 2),
+                     self.llm.model, error=error)
+        self._log(ans)
+        return ans
+
+    # ------------------------------------------------------------------
+    def _retrieve(self, parsed: ParsedQuery, subset: pd.DataFrame) -> list[dict[str, Any]]:
+        if subset.empty:
+            return []
+        k = self.settings.top_k
+        sentiment = ("negativo" if "quejas" in parsed.intents
+                     else "positivo" if "positivos" in parsed.intents else None)
+        query = parsed.question + " " + " ".join(INTENT_HINTS.get(i, "") for i in parsed.intents)
+        ids: list[str] = []
+        if self.vs is not None:
+            try:
+                ids = [i for i, _ in self.vs.search(query, k, parsed.months or None, sentiment)]
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Búsqueda vectorial falló (%s); se usa recuperación léxica.", exc)
+        if not ids:
+            ids = _lexical_rank(subset, query, k, sentiment)
+        rows = subset.set_index("id").loc[[i for i in ids if i in set(subset["id"])]].reset_index()
+        return [{
+            "id": r["id"], "mes": int(r["mes"]), "fuente": r["source"], "detalle": r.get("source_detail"),
+            "fecha": str(r["published_at"])[:10], "sentimiento": r["sentimiento"],
+            "interaccion": int(r["engagement"]) if pd.notna(r["engagement"]) else 0,
+            "texto": r["text"][:500], "url": r.get("url"),
+        } for _, r in rows.iterrows()]
+
+    def _log(self, ans: Answer) -> None:
+        entry = {
+            "trace_id": ans.trace_id, "timestamp": datetime.now().isoformat(timespec="seconds"),
+            "question": ans.question, "months": ans.parsed.months, "intents": ans.parsed.intents,
+            "n_records": ans.stats["registros"], "evidence_ids": [e["id"] for e in ans.evidence],
+            "cited_ids": ans.cited_ids, "latency_s": ans.latency_s, "model": ans.model,
+            "prompt_version": PROMPT_VERSION, "error": ans.error, "answer": ans.text,
+        }
+        try:
+            with self.settings.query_log_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except OSError as exc:
+            logger.warning("No se pudo escribir el registro de consultas: %s", exc)
+
+
+def _format_evidence(evidence: list[dict[str, Any]]) -> str:
+    if not evidence:
+        return "(sin comentarios para este periodo)"
+    return "\n".join(f"[{e['id']}] Mes {e['mes']} | {e['fuente']} | {e['sentimiento']} | "
+                     f"interacción {e['interaccion']}: \"{e['texto']}\"" for e in evidence)
+
+
+def _lexical_rank(df: pd.DataFrame, query: str, k: int, sentiment: str | None) -> list[str]:
+    """Respaldo sin embeddings: coincidencia de palabras + interacción."""
+    terms = {w for w in re.findall(r"\w{4,}", query.lower())}
+    pool = df[df["sentimiento"] == sentiment] if sentiment and (df["sentimiento"] == sentiment).any() else df
+    score = pool["text"].str.lower().apply(lambda t: sum(w in t for w in terms))
+    score = score + pool["engagement"].fillna(0).clip(upper=50) / 50
+    return pool.assign(_s=score).sort_values("_s", ascending=False)["id"].head(k).tolist()
+
+
+def _fallback_answer(parsed: ParsedQuery, stats: dict[str, Any], evidence: list[dict[str, Any]]) -> str:
+    """Respuesta sin LLM (modo degradado) para que el sistema siga siendo útil."""
+    lines = [(f"(Modo sin LLM) Resumen de {parsed.scope_label}: {stats['registros']} registros, "
+             f"sentimiento {stats['sentimiento_pct']}, índice neto {stats['indice_neto']}.")]
+    for key, title in [("quejas", "Principales quejas"), ("promociones", "Promociones"),
+                       ("categorias", "Categorías")]:
+        if stats[key]:
+            lines.append(f"{title}: " + ", ".join(f"{r['tema']} ({r['menciones']})" for r in stats[key][:4]))
+    lines += [f"- [{e['id']}] {e['texto'][:160]}" for e in evidence[:3]]
+    return "\n".join(lines)
+
+
+def answer_to_dict(ans: Answer) -> dict[str, Any]:
+    d = asdict(ans)
+    d["parsed"] = asdict(ans.parsed)
+    return d
