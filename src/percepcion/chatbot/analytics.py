@@ -46,6 +46,15 @@ def net_sentiment(df: pd.DataFrame) -> float:
 
 
 def summarize(df: pd.DataFrame) -> dict[str, Any]:
+    """Métricas del periodo.
+
+    El sentimiento, las categorías y las quejas se calculan sin las publicaciones
+    de la propia marca (no son percepción del cliente); la interacción de
+    promociones sí las incluye, porque mide qué campañas movieron a la audiencia.
+    """
+    full = df
+    if "tipo" in df.columns:
+        df = df[df["tipo"] != "marca"]
     ratings = df["rating"].dropna()
     by_month = (df.groupby("mes").agg(registros=("id", "count")).reset_index().to_dict("records")
                 if not df.empty else [])
@@ -55,12 +64,14 @@ def summarize(df: pd.DataFrame) -> dict[str, Any]:
     return {
         "registros": len(df),
         "fuentes": dict(Counter(df["source"])),
+        "publicaciones_marca": int(len(full) - len(df)),
         "sentimiento_pct": sentiment_distribution(df),
         "indice_neto": net_sentiment(df),
         "calificacion_promedio": round(float(ratings.mean()), 2) if len(ratings) else None,
         "por_mes": by_month,
         "categorias": _explode_counts(df, "categorias"),
-        "promociones": _explode_counts(df, "promociones"),
+        "promociones": sorted(_explode_counts(full, "promociones", top=10), key=lambda r: r["interaccion"],
+                              reverse=True),
         "quejas": _explode_counts(df[df["sentimiento"] != "positivo"], "quejas"),
         "marcas": _explode_counts(df, "marcas"),
     }
@@ -69,7 +80,7 @@ def summarize(df: pd.DataFrame) -> dict[str, Any]:
 def stats_to_text(stats: dict[str, Any]) -> str:
     """Convierte las métricas en texto compacto para el prompt."""
     lines = [
-        f"Registros analizados: {stats['registros']}",
+        f"Opiniones analizadas: {stats['registros']} (más {stats['publicaciones_marca']} publicaciones de la marca)",
         f"Fuentes: {stats['fuentes']}",
         f"Sentimiento (%): {stats['sentimiento_pct']} | Índice neto: {stats['indice_neto']}",
     ]
@@ -78,7 +89,7 @@ def stats_to_text(stats: dict[str, Any]) -> str:
     if len(stats["por_mes"]) > 1:
         lines.append("Por mes: " + "; ".join(f"Mes {r['mes']}: {r['registros']} reg., índice {r['indice_neto']}"
                                             for r in stats["por_mes"]))
-    for key, title in [("categorias", "Categorías de producto"), ("promociones", "Promociones y temporadas"),
+    for key, title in [("categorias", "Categorías de producto"), ("promociones", "Promociones y temporadas (ordenadas por interacción)"),
                        ("quejas", "Motivos de queja (comentarios no positivos)"), ("marcas", "Marcas")]:
         if stats[key]:
             lines.append(f"{title}: " + "; ".join(

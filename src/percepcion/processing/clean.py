@@ -23,14 +23,18 @@ def anonymize_text(text: str) -> str:
     return text
 
 
-def hash_author(author: str | None) -> str | None:
-    if not author:
+def hash_author(author: object) -> str | None:
+    if not isinstance(author, str) or not author.strip():
         return None
     return hashlib.sha256(author.encode("utf-8")).hexdigest()[:10]
 
 
+TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
+
+
 def normalize(text: str) -> str:
-    text = unicodedata.normalize("NFC", text or "")
+    text = unicodedata.normalize("NFC", text if isinstance(text, str) else "")
+    text = TAG_RE.sub("", text)
     text = URL_RE.sub(" ", text)
     return WS_RE.sub(" ", text).strip()
 

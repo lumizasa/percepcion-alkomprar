@@ -26,17 +26,18 @@ def match_labels(text: str, taxonomy: dict[str, list[str]]) -> list[str]:
     return [label for label, kws in taxonomy.items() if any(_pattern(k).search(t) for k in kws)]
 
 
-def tag(text: str, sentiment: str | None = None) -> dict[str, list[str]]:
+def tag(text: str, sentiment: str | None = None, context: str = "") -> dict[str, list[str]]:
     """Devuelve categorías, promociones, marcas y motivos de queja.
 
     Un motivo de queja solo se asigna si el comentario no es positivo, para no
-    contar "la entrega fue rápida" como queja de entregas.
+    contar "la entrega fue rápida" como queja de entregas. Las promociones también
+    se buscan en el contexto (p. ej. el título del video donde se comentó).
     """
     t = _normalize(text)
     complaints = match_labels(text, COMPLAINTS) if sentiment != "positivo" else []
     return {
         "categorias": match_labels(text, CATEGORIES),
-        "promociones": match_labels(text, PROMOTIONS),
+        "promociones": match_labels(f"{text} {context or ''}", PROMOTIONS),
         "marcas": sorted({b for b in BRANDS if _pattern(b).search(t)}),
         "quejas": complaints,
     }

@@ -101,6 +101,8 @@ class PerceptionAgent:
 
     # ------------------------------------------------------------------
     def _retrieve(self, parsed: ParsedQuery, subset: pd.DataFrame) -> list[dict[str, Any]]:
+        if "tipo" in subset.columns and "promociones" not in parsed.intents:
+            subset = subset[subset["tipo"] != "marca"]  # la voz de la marca no es evidencia de percepción
         if subset.empty:
             return []
         k = self.settings.top_k
@@ -117,7 +119,8 @@ class PerceptionAgent:
             ids = _lexical_rank(subset, query, k, sentiment)
         rows = subset.set_index("id").loc[[i for i in ids if i in set(subset["id"])]].reset_index()
         return [{
-            "id": r["id"], "mes": int(r["mes"]), "fuente": r["source"], "detalle": r.get("source_detail"),
+            "id": r["id"], "mes": int(r["mes"]), "fuente": r["source"], "tipo": r.get("tipo", "opinion_cliente"),
+            "detalle": r.get("source_detail"),
             "fecha": str(r["published_at"])[:10], "sentimiento": r["sentimiento"],
             "interaccion": int(r["engagement"]) if pd.notna(r["engagement"]) else 0,
             "texto": r["text"][:500], "url": r.get("url"),
@@ -141,7 +144,7 @@ class PerceptionAgent:
 def _format_evidence(evidence: list[dict[str, Any]]) -> str:
     if not evidence:
         return "(sin comentarios para este periodo)"
-    return "\n".join(f"[{e['id']}] Mes {e['mes']} | {e['fuente']} | {e['sentimiento']} | "
+    return "\n".join(f"[{e['id']}] Mes {e['mes']} | {e['fuente']} ({e['tipo']}) | {e['sentimiento']} | "
                      f"interacción {e['interaccion']}: \"{e['texto']}\"" for e in evidence)
 
 

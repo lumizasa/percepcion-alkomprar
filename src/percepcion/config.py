@@ -23,7 +23,10 @@ class Settings(BaseSettings):
     # --- Empresa analizada -------------------------------------------------
     company_name: str = "Alkomprar"
     search_terms: list[str] = Field(default_factory=lambda: ["Alkomprar"])
-    google_play_app_ids: list[str] = Field(default_factory=lambda: ["com.alkomprar.app"])
+    google_play_app_ids: list[str] = Field(default_factory=lambda: ["com.alkomprar.www.twa"])
+    google_api_key: str | None = None  # YouTube Data API v3 y Places API (New); nunca se versiona
+    youtube_channel_handles: list[str] = Field(default_factory=lambda: ["@alkomprar"])
+    places_query: str = "Alkomprar tienda"
     app_store_app_ids: list[str] = Field(default_factory=list)
     reddit_subreddits: list[str] = Field(default_factory=lambda: ["Colombia", "Medellin", "bogota"])
 

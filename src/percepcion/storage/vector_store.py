@@ -31,7 +31,8 @@ class VectorStore:
                 documents=docs,
                 embeddings=self._llm.embed(docs),
                 metadatas=[{"mes": int(r.mes), "temporada": int(r.temporada), "fuente": r.source,
-                            "sentimiento": r.sentimiento} for r in chunk.itertuples()],
+                            "sentimiento": r.sentimiento, "tipo": getattr(r, "tipo", "opinion_cliente")}
+                           for r in chunk.itertuples()],
             )
             logger.info("Indexados %d/%d", min(i + batch_size, len(df)), len(df))
 

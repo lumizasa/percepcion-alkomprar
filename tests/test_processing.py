@@ -49,3 +49,19 @@ def test_lexicon_fallback():
     a = SentimentAnalyzer("lexicon")
     labels = [r.label for r in a.predict_many(["Excelente servicio, lo recomiendo", "Pésimo, nunca llegó"])]
     assert labels == ["positivo", "negativo"]
+
+
+def test_hash_author_handles_missing_values():
+    from percepcion.processing.clean import hash_author
+
+    assert hash_author(float("nan")) is None and hash_author(None) is None and len(hash_author("Ana")) == 10
+
+
+def test_normalize_strips_html_tags():
+    from percepcion.processing.clean import normalize
+
+    assert normalize("<i>Black Friday</i> en Alkomprar") == "Black Friday en Alkomprar"
+
+
+def test_promotion_detected_from_video_context():
+    assert "Black Friday" in tag("Ya compré el mío, buenísimo", "positivo", "Black Friday Alkomprar 2026")["promociones"]

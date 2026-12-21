@@ -13,7 +13,7 @@ import feedparser
 from .base import BaseCollector, RawRecord, with_retries
 
 RSS = "https://news.google.com/rss/search?q={q}&hl=es-419&gl=CO&ceid=CO:es-419"
-TAG_RE = re.compile(r"<[^>]+>")
+TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
 
 
 class GoogleNewsCollector(BaseCollector):
@@ -51,7 +51,7 @@ def _parse(url: str):
 def _to_record(entry, query: str) -> RawRecord:
     published = datetime(*entry.published_parsed[:6]) if entry.get("published_parsed") else None
     summary = html.unescape(TAG_RE.sub(" ", entry.get("summary", ""))).strip()
-    title = html.unescape(entry.get("title", ""))
+    title = TAG_RE.sub("", html.unescape(entry.get("title", "")))
     source = entry.get("source", {}).get("title") if entry.get("source") else None
     text = title if summary.startswith(title[:40]) else f"{title}. {summary}"
     return RawRecord(
