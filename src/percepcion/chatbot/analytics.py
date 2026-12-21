@@ -26,7 +26,7 @@ def _explode_counts(df: pd.DataFrame, col: str, top: int = 8) -> list[dict[str, 
         df["views"] = 0
     exploded = df[["id", col, "sentimiento", "engagement", "views", "tipo"]].explode(col).dropna(subset=[col])
     for label, g in exploded.groupby(col):
-        voice = g[g["tipo"] != "marca"]
+        voice = g[g["tipo"] == "opinion_cliente"]  # % de sentimiento solo con clientes
         rows.append({
             "tema": label,
             "menciones": len(g),
@@ -82,7 +82,19 @@ def summarize(df: pd.DataFrame) -> dict[str, Any]:
                               reverse=True),
         "quejas": _explode_counts(df[df["sentimiento"] != "positivo"], "quejas"),
         "marcas": _explode_counts(full, "marcas"),
+        **_positive_coverage(df),
     }
+
+
+def _positive_coverage(df: pd.DataFrame) -> dict[str, int]:
+    """Cuántos comentarios positivos de clientes hablan (o no) de una categoría de producto."""
+    if "tipo" in df.columns:
+        df = df[df["tipo"] == "opinion_cliente"]
+    pos = df[df["sentimiento"] == "positivo"]
+    if "categorias" not in pos.columns:
+        return {"positivos_clientes": len(pos), "positivos_sin_categoria": len(pos)}
+    no_cat = pos["categorias"].apply(lambda c: not (isinstance(c, list | tuple) and len(c) > 0))
+    return {"positivos_clientes": len(pos), "positivos_sin_categoria": int(no_cat.sum())}
 
 
 def interpret_net(value: float) -> str:
@@ -105,8 +117,11 @@ def fmt_num(n: float | None) -> str:
     return f"{n:.0f}"
 
 
+SMALL_N = 10
+
+
 def _small(n: int) -> str:
-    return f" (muestra pequeña: {n} opiniones)" if n < 5 else ""
+    return f" (muestra pequeña: {n} opiniones)" if n < SMALL_N else ""
 
 
 def key_facts(stats: dict[str, Any], intents: list[str]) -> list[str]:
@@ -182,4 +197,78 @@ def stats_to_text(stats: dict[str, Any], intents: list[str] | None = None) -> st
         else:
             items = [f"{r['tema']}: {r['menciones']} menciones y {fmt_num(r['alcance_vistas'])} vistas" for r in rows]
         lines.append(f"- {TITLES[key]}: " + "; ".join(items))
+    return "\n".join(lines)
+
+
+def _dec(x: float | None) -> str:
+    return "sin dato" if x is None else f"{x:.1f}".replace(".", ",")
+
+
+def _rate(r: dict[str, Any]) -> str:
+    if not r["alcance_vistas"]:
+        return "sin dato de vistas"
+    rate = 1000 * r["interaccion"] / r["alcance_vistas"]
+    return "menos de 0,1 por mil vistas" if rate < 0.1 else f"{_dec(rate)} por mil vistas"
+
+
+def _n(n: int, singular: str, plural: str) -> str:
+    return f"{n} {singular if n == 1 else plural}"
+
+
+def data_section(stats: dict[str, Any], intents: list[str] | None = None) -> str:
+    """Bloque "Datos" de la respuesta, armado en código (plantilla fija).
+
+    Los rankings y porcentajes no pasan por el LLM: así no se omiten temas
+    (p. ej. la campaña con más interacción) ni se asignan mal las cifras.
+    """
+    intents = intents or ["general"]
+    pct = stats["sentimiento_pct"]
+    lines = [(f"- Percepción del periodo: {interpret_net(stats['indice_neto'])} (índice neto "
+              f"{_dec(stats['indice_neto'])}; {_dec(pct.get('positivo', 0))}% positivo, "
+              f"{_dec(pct.get('neutral', 0))}% neutral, {_dec(pct.get('negativo', 0))}% negativo; "
+              f"base {stats['registros']} opiniones"
+              f"{', muestra pequeña' if stats['registros'] < SMALL_N else ''})")]
+    if len(stats["por_mes"]) > 1:
+        lines.append("- Índice neto por mes: " + "; ".join(
+            f"Mes {r['mes']}: {_dec(r['indice_neto'])} ({r['registros']})" for r in stats["por_mes"]))
+    if "quejas" in intents or "general" in intents:
+        q = stats["quejas"][:4]
+        lines.append("- Principales motivos de queja: " + ("; ".join(
+            f"{r['tema']} ({_n(r['menciones'], 'mención', 'menciones')})" for r in q) if q else "sin quejas registradas en el periodo"))
+    if "promociones" in intents or "general" in intents:
+        promos = stats["promociones"][:5]
+        if promos:
+            lines.append("- Campañas y promociones por interacción: " + "; ".join(
+                f"{i}. {r['tema']} ({fmt_num(r['interaccion'])} interacciones, {fmt_num(r['alcance_vistas'])} vistas, "
+                f"{_rate(r)})" for i, r in enumerate(promos, 1)))
+            by_reach = max(promos, key=lambda r: r["alcance_vistas"])
+            if by_reach["tema"] != promos[0]["tema"]:
+                lines.append(f"- Mayor alcance: {by_reach['tema']} ({fmt_num(by_reach['alcance_vistas'])} vistas)")
+        else:
+            lines.append("- Promociones: sin menciones en este periodo")
+    if "productos" in intents and "positivos" not in intents:
+        cats = sorted(stats["categorias"], key=lambda r: r["alcance_vistas"], reverse=True)[:3]
+        if cats:
+            lines.append("- Categorías con más visibilidad: " + "; ".join(
+                f"{i}. {r['tema']} ({fmt_num(r['alcance_vistas'])} vistas, {r['menciones']} menciones)"
+                for i, r in enumerate(cats, 1)))
+        marcas = sorted(stats["marcas"], key=lambda r: r["alcance_vistas"], reverse=True)[:3]
+        if marcas:
+            lines.append("- Marcas con más visibilidad: " + "; ".join(
+                f"{r['tema']} ({fmt_num(r['alcance_vistas'])} vistas)" for r in marcas))
+    if "positivos" in intents:
+        rated = sorted([r for r in stats["categorias"] if r["menciones_clientes"]],
+                       key=lambda r: (r["menciones_clientes"] >= SMALL_N, r["pct_positivo"] or 0,
+                                      r["menciones_clientes"]), reverse=True)[:4]
+        if rated:
+            lines.append("- Valoración de clientes por categoría: " + "; ".join(
+                f"{r['tema']}: {_dec(r['pct_positivo'])}% positivo y {_dec(r['pct_negativo'])}% negativo en "
+                f"{r['menciones_clientes']} opiniones" + (" (muestra pequeña)" if r["menciones_clientes"] < SMALL_N
+                                                          else "") for r in rated))
+            if all((r["pct_positivo"] or 0) <= (r["pct_negativo"] or 0) for r in rated):
+                lines.append("- Ninguna categoría de producto tiene más comentarios positivos que negativos entre "
+                             f"clientes; {stats.get('positivos_sin_categoria', 0)} de "
+                             f"{stats.get('positivos_clientes', 0)} comentarios positivos no mencionan una categoría")
+        else:
+            lines.append("- Ninguna categoría tiene opiniones de clientes en este periodo")
     return "\n".join(lines)

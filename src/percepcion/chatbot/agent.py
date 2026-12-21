@@ -89,16 +89,17 @@ class PerceptionAgent:
             text = (f"No hay registros recolectados para {parsed.scope_label}, así que no puedo responder "
                     "con respaldo. Sugiero ampliar las fuentes o el periodo.")
         else:
+            data = analytics.data_section(stats, parsed.intents)
             try:
-                text = self.llm.chat(
+                voice = self.llm.chat(
                     SYSTEM.format(company=self.settings.company_name),
-                    USER.format(question=question, scope=parsed.scope_label,
-                                stats=analytics.stats_to_text(stats, parsed.intents),
+                    USER.format(question=question, scope=parsed.scope_label, data=data,
                                 evidence=_format_evidence(evidence)),
-                )
+                ).strip()
             except LLMUnavailableError as exc:
                 error = str(exc)
-                text = _fallback_answer(parsed, stats, evidence)
+                voice = _fallback_voice(evidence)
+            text = f"**Datos calculados para {parsed.scope_label}**\n{data}\n\n**Lo que dicen los clientes**\n{voice}"
         refs = list(dict.fromkeys(CITE_RE.findall(text)))
         cited = [evidence[int(r) - 1]["id"] for r in refs if 1 <= int(r) <= len(evidence)]
         invalid = [r for r in refs if not 1 <= int(r) <= len(evidence)]
@@ -117,15 +118,20 @@ class PerceptionAgent:
         sentiment = ("negativo" if "quejas" in parsed.intents
                      else "positivo" if "positivos" in parsed.intents else None)
         query = parsed.question + " " + " ".join(INTENT_HINTS.get(i, "") for i in parsed.intents)
+        exclude_marca = "promociones" not in parsed.intents
+        valid = set(subset["id"])
         ids: list[str] = []
         if self.vs is not None:
             try:
-                ids = [i for i, _ in self.vs.search(query, k, parsed.months or None, sentiment)]
+                ids = [i for i, _ in self.vs.search(query, k, parsed.months or None, sentiment,
+                                                    exclude_marca=exclude_marca)]
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Búsqueda vectorial falló (%s); se usa recuperación léxica.", exc)
-        if not ids:
-            ids = _lexical_rank(subset, query, k, sentiment)
-        rows = subset.set_index("id").loc[[i for i in ids if i in set(subset["id"])]].reset_index()
+        ids = [i for i in ids if i in valid]
+        if len(ids) < min(3, len(subset)):  # índice vacío o desalineado: completar con recuperación léxica
+            ids += [i for i in _lexical_rank(subset, query, k, sentiment) if i not in ids]
+            ids = ids[:k]
+        rows = subset.set_index("id").loc[ids].reset_index()
         return [{
             "id": r["id"], "mes": int(r["mes"]), "fuente": r["source"], "tipo": r.get("tipo", "opinion_cliente"),
             "detalle": r.get("source_detail"),
@@ -165,16 +171,12 @@ def _lexical_rank(df: pd.DataFrame, query: str, k: int, sentiment: str | None) -
     return pool.assign(_s=score).sort_values("_s", ascending=False)["id"].head(k).tolist()
 
 
-def _fallback_answer(parsed: ParsedQuery, stats: dict[str, Any], evidence: list[dict[str, Any]]) -> str:
-    """Respuesta sin LLM (modo degradado) para que el sistema siga siendo útil."""
-    lines = [(f"(Modo sin LLM) Resumen de {parsed.scope_label}: {stats['registros']} registros, "
-             f"sentimiento {stats['sentimiento_pct']}, índice neto {stats['indice_neto']}.")]
-    for key, title in [("quejas", "Principales quejas"), ("promociones", "Promociones"),
-                       ("categorias", "Categorías")]:
-        if stats[key]:
-            lines.append(f"{title}: " + ", ".join(f"{r['tema']} ({r['menciones']})" for r in stats[key][:4]))
-    lines += [f"- [{i}] {e['texto'][:160]}" for i, e in enumerate(evidence[:3], 1)]
-    return "\n".join(lines)
+def _fallback_voice(evidence: list[dict[str, Any]]) -> str:
+    """Modo degradado sin LLM: los datos se siguen mostrando y se listan comentarios textuales."""
+    if not evidence:
+        return "- (Modo sin LLM) No hay comentarios de clientes para este periodo."
+    return "\n".join(["(Modo sin LLM: comentarios textuales más relevantes)"] +
+                     [f"- {e['texto'][:160]} [{i}]" for i, e in enumerate(evidence[:3], 1)])
 
 
 def answer_to_dict(ans: Answer) -> dict[str, Any]:

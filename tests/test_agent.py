@@ -80,3 +80,20 @@ def test_key_facts_and_number_format(sample_df):
     assert any("MÁS interacción" in f for f in facts)
     assert any("muestra pequeña" in f for f in facts)
     assert analytics.fmt_num(2826341) == "2,8 millones" and analytics.fmt_num(162481) == "162 mil"
+
+
+def test_data_section_is_deterministic_and_complete(sample_df):
+    stats = analytics.summarize(sample_df)
+    promos = analytics.data_section(stats, ["promociones"])
+    for row in stats["promociones"][:5]:  # ninguna campaña del ranking se omite
+        assert row["tema"] in promos
+    positives = analytics.data_section(stats, ["positivos"])
+    assert "muestra pequeña" in positives or "Ninguna categoría" in positives
+    assert "[" not in promos + positives  # los corchetes quedan reservados para citas
+
+
+def test_answer_has_data_block_and_customer_voice(settings, sample_df):
+    agent = PerceptionAgent(settings, llm=FakeLLM(), vector_store=None, df=sample_df)
+    ans = agent.ask("¿Cuáles fueron las principales quejas durante el Mes 1?")
+    assert ans.text.startswith("**Datos calculados para")
+    assert "**Lo que dicen los clientes**" in ans.text
