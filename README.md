@@ -27,11 +27,15 @@ lenguaje natural **citando los comentarios que sustentan cada respuesta**, más 
 juicio cualitativo ("principales quejas"). Por eso:
 
 1. Un **parser determinístico** interpreta el periodo (mes, rango, temporada, nombre de mes) y la intención.
-2. Las **cifras** (volumen, % de sentimiento, índice neto, temas más mencionados, interacción) se calculan con pandas:
-   el LLM **no cuenta ni inventa números**.
-3. La **evidencia** se recupera por similitud semántica (ChromaDB) *dentro* del periodo filtrado.
-4. El **LLM local** redacta la respuesta citando ids `[a1b2c3d4e5f6]`; las citas se validan contra la evidencia y las
-   inexistentes se descartan.
+2. Las **cifras y rankings** (volumen, % de sentimiento, índice neto, quejas, campañas por interacción y alcance,
+   categorías) se calculan con pandas y se muestran con una plantilla fija (bloque *Datos calculados*): el LLM **no
+   cuenta, no ordena ni inventa números**.
+3. La **evidencia** son solo comentarios de clientes (no publicaciones de la marca, medios ni otros canales),
+   recuperados por similitud semántica (ChromaDB) *dentro* del periodo y, según la intención, del tema (campañas o
+   productos). Los comentarios casi idénticos se deduplican.
+4. El **LLM local** solo resume *lo que dicen los clientes*, citando los comentarios por número `[3]`. Un verificador
+   (`chatbot/grounding.py`) descarta las citas que no comparten palabras o temas con la frase, o cuyo tono la
+   contradice, y la respuesta muestra un fragmento literal, con fecha y fuente, de cada comentario citado.
 5. Si Ollama no está disponible, el sistema responde en **modo degradado** con métricas y evidencia, sin caerse.
 
 ## 2. Metodología (CRISP-ML(Q))
@@ -94,8 +98,22 @@ python -m percepcion.chat "¿Cuáles fueron las principales quejas durante el me
 
 ```bash
 python -m pytest -q                     # pruebas unitarias
-python eval/run_eval.py --judge         # evaluación del chatbot → eval/resultados/
+python eval/run_eval.py --judge --judge-model qwen2.5:7b   # evaluación del chatbot → eval/resultados/
 ```
+
+Resultados (16 preguntas, qwen2.5:3b, juez qwen2.5:7b, portátil sin GPU):
+
+| Versión | Cambio principal | Juez (1-5) | Latencia p50 |
+|---|---|---|---|
+| v1 | Prompt inicial, citas por id largo | 2,87 | — |
+| v4 | Cifras desde plantilla fija; el LLM solo resume la voz del cliente | 3,80 | 22,2 s |
+| v6 | Evidencia solo de clientes y por tema; verificación de citas; fragmento citado | **3,87** | **14,5 s** |
+
+En v6, filtro de periodo e intención correctos en 16/16 casos. Revisión manual de las 6 preguntas del Excel: **29 de
+32 citas (90,6 %) respaldan lo que afirma la frase**; el verificador automático descartó el 26,7 % de las citas que
+propuso el modelo. qwen2.5:7b obtuvo peor nota y fue más lento que el 3B, por eso se usa el 3B.
+
+> Antes de una demo, precaliente el modelo con una pregunta: la primera carga en CPU puede tardar más de un minuto.
 
 ## 4. Configuración
 
@@ -139,6 +157,8 @@ data/           raw/ (crudo por fuente) y processed/ (opiniones.sqlite, opinione
 - Las **reseñas de apps** sesgan la muestra hacia la experiencia digital (app, pagos, entregas).
 - El **Mes 6** puede estar incompleto según la fecha de corte de la recolección.
 - El sentimiento automático puede fallar con ironía; por eso se valida contra las estrellas de las reseñas.
+- El verificador de citas es una regla léxica: no detecta una frase que contradiga el comentario usando sus mismas
+  palabras (1 caso en la revisión manual). Con más voz del cliente, algunas respuestas quedan con una sola viñeta.
 - El LLM corre en CPU; con un modelo de 3B la respuesta tarda algunos segundos. En producción se recomienda GPU o un
   servicio administrado (p. ej. Azure OpenAI) detrás de la misma interfaz `OllamaClient`.
 
