@@ -85,23 +85,55 @@ def summarize(df: pd.DataFrame) -> dict[str, Any]:
     }
 
 
-def stats_to_text(stats: dict[str, Any]) -> str:
-    """Convierte las métricas en texto compacto para el prompt."""
+def interpret_net(value: float) -> str:
+    if value >= 10:
+        return "percepción positiva"
+    if value <= -10:
+        return "percepción negativa"
+    return "percepción equilibrada (ni positiva ni negativa)"
+
+
+SECTIONS_BY_INTENT = {
+    "general": ["quejas", "promociones", "categorias"],
+    "quejas": ["quejas"],
+    "promociones": ["promociones"],
+    "productos": ["categorias", "marcas"],
+    "positivos": ["categorias"],
+}
+TITLES = {"categorias": "Categorías de producto", "promociones": "Promociones y campañas (por interacción)",
+          "quejas": "Motivos de queja", "marcas": "Marcas"}
+
+
+def stats_to_text(stats: dict[str, Any], intents: list[str] | None = None) -> str:
+    """Métricas en texto compacto, solo con las secciones que la pregunta necesita."""
+    pct = stats["sentimiento_pct"]
     lines = [
-        f"Opiniones analizadas: {stats['registros']} (más {stats['publicaciones_marca']} publicaciones de la marca)",
-        f"Fuentes: {stats['fuentes']}",
-        f"Sentimiento (%): {stats['sentimiento_pct']} | Índice neto: {stats['indice_neto']}",
+        f"- Opiniones analizadas (sin contar publicaciones de la marca): {stats['registros']}",
+        (f"- Sentimiento: {pct.get('positivo', 0)}% positivo, {pct.get('neutral', 0)}% neutral, "
+        f"{pct.get('negativo', 0)}% negativo"),
+        f"- Índice neto (positivos menos negativos): {stats['indice_neto']} → {interpret_net(stats['indice_neto'])}",
     ]
-    if stats["calificacion_promedio"] is not None:
-        lines.append(f"Calificación promedio en tiendas de apps: {stats['calificacion_promedio']} / 5")
     if len(stats["por_mes"]) > 1:
-        lines.append("Por mes: " + "; ".join(f"Mes {r['mes']}: {r['registros']} reg., índice {r['indice_neto']}"
-                                            for r in stats["por_mes"]))
-    for key, title in [("categorias", "Categorías de producto"), ("promociones", "Promociones y temporadas (ordenadas por interacción)"),
-                       ("quejas", "Motivos de queja (comentarios no positivos)"), ("marcas", "Marcas")]:
-        if stats[key]:
-            lines.append(f"{title}: " + "; ".join(
-                f"{r['tema']} ({r['menciones']} menciones, {r['menciones_clientes']} de clientes, "
-                f"alcance {r['alcance_vistas']} vistas, interacción {r['interaccion']}, "
-                f"sentimiento clientes {r['pct_positivo']}% pos / {r['pct_negativo']}% neg)" for r in stats[key]))
+        lines.append("- Índice neto por mes: " + "; ".join(
+            f"Mes {r['mes']}: {r['indice_neto']} ({r['registros']} opiniones)" for r in stats["por_mes"]))
+    sections: list[str] = []
+    for intent in intents or ["general"]:
+        sections += [k for k in SECTIONS_BY_INTENT.get(intent, []) if k not in sections]
+    for key in sections:
+        rows = stats[key][:5]
+        if not rows:
+            lines.append(f"- {TITLES[key]}: sin menciones en este periodo")
+            continue
+        if key == "promociones":
+            items = [f"{r['tema']}: {r['interaccion']} interacciones, {r['alcance_vistas']} vistas" for r in rows]
+        elif key == "quejas":
+            items = [f"{r['tema']}: {r['menciones']} menciones" for r in rows]
+        elif key == "categorias" and "positivos" in (intents or []):
+            rows = sorted([r for r in stats[key] if r["menciones_clientes"]],
+                          key=lambda r: (r["pct_positivo"] or 0), reverse=True)[:5]
+            items = [f"{r['tema']}: {r['pct_positivo']}% positivo en {r['menciones_clientes']} opiniones"
+                     for r in rows]
+        else:
+            items = [f"{r['tema']}: {r['menciones']} menciones, {r['alcance_vistas']} vistas" for r in rows]
+        lines.append(f"- {TITLES[key]}: " + "; ".join(items))
     return "\n".join(lines)

@@ -61,24 +61,28 @@ def main() -> None:
     rows = []
     agent = None if args.parser_only else PerceptionAgent(s)
     for c in cases:
+        print(f"... {c['id']}", flush=True)
         p = parse(c["question"], periods, s.n_months)
         row = {"id": c["id"], "pregunta": c["question"], "meses_ok": p.months == c["months"],
                "intencion_ok": c["intent"] in p.intents}
         if agent:
             ans = agent.ask(c["question"])
             in_scope = {e["id"] for e in ans.evidence if not p.months or e["mes"] in p.months}
+            # Una cita es válida si apunta a un comentario entregado y del periodo pedido.
             row |= {"registros": ans.stats["registros"], "con_citas": bool(ans.cited_ids),
-                    "citas_validas": all(i in in_scope for i in ans.cited_ids),
+                    "citas_validas": (all(i in in_scope for i in ans.cited_ids) and not ans.invalid_citations)
+                    if (ans.cited_ids or ans.invalid_citations) else None,
                     "latencia_s": ans.latency_s, "error": ans.error, "respuesta": ans.text}
             if args.judge and ans.evidence:
                 score = agent.llm.chat("Eres un evaluador estricto.", JUDGE.format(
                     q=c["question"], stats=json.dumps(ans.stats, ensure_ascii=False)[:3000],
                     ev="\n".join(e["texto"][:200] for e in ans.evidence), a=ans.text))
-                row["juez_1a5"] = int(next((ch for ch in score if ch.isdigit()), "0"))
+                digit = next((ch for ch in score if ch in "12345"), None)
+                row["juez_1a5"] = int(digit) if digit else None
         rows.append(row)
 
     def pct(key):
-        vals = [r[key] for r in rows if key in r]
+        vals = [r[key] for r in rows if r.get(key) is not None]
         return round(100 * sum(vals) / len(vals), 1) if vals else None
 
     summary = {"fecha": datetime.now().isoformat(timespec="seconds"), "modelo": s.llm_model, "casos": len(rows),
@@ -94,8 +98,9 @@ def main() -> None:
 
     out = HERE / "resultados"
     out.mkdir(exist_ok=True)
-    (out / "resumen.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False))
-    (out / "detalle.json").write_text(json.dumps(rows, indent=2, ensure_ascii=False, default=str))
+    (out / "resumen.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
+    (out / "detalle.json").write_text(json.dumps(rows, indent=2, ensure_ascii=False, default=str),
+                                     encoding="utf-8")
     print(json.dumps(summary, indent=2, ensure_ascii=False))
     for r in rows:
         if not (r["meses_ok"] and r["intencion_ok"]):

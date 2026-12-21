@@ -66,9 +66,10 @@ with tab_chat:
             st.markdown(turn["content"])
             if turn.get("evidence"):
                 with st.expander(f"Evidencia ({len(turn['evidence'])} comentarios) · {turn['meta']}"):
-                    st.dataframe(pd.DataFrame(turn["evidence"])[["id", "mes", "fuente", "sentimiento",
-                                                                 "interaccion", "texto", "url"]],
-                                 hide_index=True, use_container_width=True)
+                    ev = pd.DataFrame(turn["evidence"])
+                    ev.insert(0, "#", range(1, len(ev) + 1))  # mismo número que cita la respuesta: [1], [2]…
+                    st.dataframe(ev[["#", "mes", "fecha", "fuente", "tipo", "sentimiento", "interaccion", "texto",
+                                     "url"]], hide_index=True, use_container_width=True)
 
     question = st.chat_input("Pregunta sobre la percepción de los clientes…") or st.session_state.pop("pending", None)
     if question:

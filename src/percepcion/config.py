@@ -47,7 +47,7 @@ class Settings(BaseSettings):
     llm_timeout_s: float = 180.0
 
     # --- Recuperación ------------------------------------------------------
-    top_k: int = 12
+    top_k: int = 8
     collection_name: str = "opiniones"
 
     @property

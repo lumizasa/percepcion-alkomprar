@@ -30,6 +30,7 @@ class ParsedQuery:
     question: str
     months: list[int] = field(default_factory=list)  # vacío = toda la ventana
     intents: list[str] = field(default_factory=list)
+    out_of_window: list[int] = field(default_factory=list)  # meses pedidos que no existen (p. ej. "mes 9")
 
     @property
     def scope_label(self) -> str:
@@ -76,4 +77,5 @@ def parse(question: str, periods: list[Period], n_months: int = 6) -> ParsedQuer
 
     intents = [name for name, kws in INTENTS.items() if any(k in q for k in kws)]
     return ParsedQuery(question=question, months=sorted(m for m in months if 1 <= m <= n_months),
-                       intents=intents or ["general"])
+                       intents=intents or ["general"],
+                       out_of_window=sorted(m for m in months if not 1 <= m <= n_months))

@@ -30,7 +30,7 @@ from .prompts import PROMPT_VERSION, SYSTEM, USER
 from .query_parser import ParsedQuery, parse
 
 logger = logging.getLogger(__name__)
-CITE_RE = re.compile(r"\[([0-9a-f]{12})\]")
+CITE_RE = re.compile(r"\[(\d{1,2})\]")
 
 INTENT_HINTS = {
     "quejas": "quejas reclamos problemas mala experiencia",
@@ -48,6 +48,7 @@ class Answer:
     stats: dict[str, Any]
     evidence: list[dict[str, Any]]
     cited_ids: list[str]
+    invalid_citations: list[str]
     latency_s: float
     model: str
     trace_id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
@@ -79,7 +80,12 @@ class PerceptionAgent:
         stats = analytics.summarize(subset)
         evidence = self._retrieve(parsed, subset)
         error = None
-        if subset.empty:
+        if parsed.out_of_window:
+            meses = ", ".join(f"Mes {m}" for m in parsed.out_of_window)
+            text = (f"El análisis cubre del Mes 1 al Mes {self.settings.n_months}; no hay datos para {meses}. "
+                    "Puedo responder sobre cualquiera de esos meses o sobre las dos temporadas.")
+            stats, evidence = analytics.summarize(subset.iloc[0:0]), []
+        elif subset.empty:
             text = (f"No hay registros recolectados para {parsed.scope_label}, así que no puedo responder "
                     "con respaldo. Sugiero ampliar las fuentes o el periodo.")
         else:
@@ -87,14 +93,16 @@ class PerceptionAgent:
                 text = self.llm.chat(
                     SYSTEM.format(company=self.settings.company_name),
                     USER.format(question=question, scope=parsed.scope_label,
-                                stats=analytics.stats_to_text(stats), evidence=_format_evidence(evidence)),
+                                stats=analytics.stats_to_text(stats, parsed.intents),
+                                evidence=_format_evidence(evidence)),
                 )
             except LLMUnavailableError as exc:
                 error = str(exc)
                 text = _fallback_answer(parsed, stats, evidence)
-        valid_ids = {e["id"] for e in evidence}
-        cited = [c for c in dict.fromkeys(CITE_RE.findall(text)) if c in valid_ids]
-        ans = Answer(question, text, parsed, stats, evidence, cited, round(time.perf_counter() - t0, 2),
+        refs = list(dict.fromkeys(CITE_RE.findall(text)))
+        cited = [evidence[int(r) - 1]["id"] for r in refs if 1 <= int(r) <= len(evidence)]
+        invalid = [r for r in refs if not 1 <= int(r) <= len(evidence)]
+        ans = Answer(question, text, parsed, stats, evidence, cited, invalid, round(time.perf_counter() - t0, 2),
                      self.llm.model, error=error)
         self._log(ans)
         return ans
@@ -131,7 +139,7 @@ class PerceptionAgent:
             "trace_id": ans.trace_id, "timestamp": datetime.now().isoformat(timespec="seconds"),
             "question": ans.question, "months": ans.parsed.months, "intents": ans.parsed.intents,
             "n_records": ans.stats["registros"], "evidence_ids": [e["id"] for e in ans.evidence],
-            "cited_ids": ans.cited_ids, "latency_s": ans.latency_s, "model": ans.model,
+            "cited_ids": ans.cited_ids, "invalid_citations": ans.invalid_citations, "latency_s": ans.latency_s, "model": ans.model,
             "prompt_version": PROMPT_VERSION, "error": ans.error, "answer": ans.text,
         }
         try:
@@ -144,8 +152,8 @@ class PerceptionAgent:
 def _format_evidence(evidence: list[dict[str, Any]]) -> str:
     if not evidence:
         return "(sin comentarios para este periodo)"
-    return "\n".join(f"[{e['id']}] Mes {e['mes']} | {e['fuente']} ({e['tipo']}) | {e['sentimiento']} | "
-                     f"interacción {e['interaccion']}: \"{e['texto']}\"" for e in evidence)
+    return "\n".join(f"[{i}] ({e['fecha']}, {e['fuente']}, {e['sentimiento']}) {e['texto'][:300]}"
+                     for i, e in enumerate(evidence, 1))
 
 
 def _lexical_rank(df: pd.DataFrame, query: str, k: int, sentiment: str | None) -> list[str]:
@@ -165,7 +173,7 @@ def _fallback_answer(parsed: ParsedQuery, stats: dict[str, Any], evidence: list[
                        ("categorias", "Categorías")]:
         if stats[key]:
             lines.append(f"{title}: " + ", ".join(f"{r['tema']} ({r['menciones']})" for r in stats[key][:4]))
-    lines += [f"- [{e['id']}] {e['texto'][:160]}" for e in evidence[:3]]
+    lines += [f"- [{i}] {e['texto'][:160]}" for i, e in enumerate(evidence[:3], 1)]
     return "\n".join(lines)
 
 

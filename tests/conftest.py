@@ -45,8 +45,8 @@ class FakeLLM:
 
     def chat(self, system: str, user: str) -> str:
         self.last_user = user
-        ids = [line[1:13] for line in user.splitlines() if line.startswith("[")]
-        return f"Respuesta de prueba [{ids[0]}] [ffffffffffff]" if ids else "Sin datos"
+        refs = [line[1:line.index("]")] for line in user.splitlines() if line.startswith("[")]
+        return f"- Respuesta de prueba [{refs[0]}] [99]" if refs else "Sin datos"
 
     def embed(self, texts):
         return [[0.0] for _ in texts]

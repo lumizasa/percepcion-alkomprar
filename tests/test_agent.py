@@ -25,8 +25,8 @@ def test_agent_filters_period_and_validates_citations(settings, sample_df):
     assert ans.parsed.months == [5]
     assert all(e["mes"] == 5 for e in ans.evidence)
     assert ans.evidence[0]["sentimiento"] == "negativo"
-    assert "ffffffffffff" not in ans.cited_ids  # cita inventada: se descarta
-    assert len(ans.cited_ids) == 1
+    assert ans.invalid_citations == ["99"]  # cita inventada: se detecta y no cuenta
+    assert ans.cited_ids == [ans.evidence[0]["id"]]
 
 
 def test_agent_without_data_does_not_hallucinate(settings, sample_df):
@@ -55,3 +55,20 @@ def test_degraded_mode_when_llm_is_down(settings, sample_df):
     agent.vs = None
     ans = agent.ask("¿Qué opinó la gente durante el Mes 1?")
     assert ans.error and "Modo sin LLM" in ans.text
+
+
+def test_out_of_window_month_is_refused_without_llm(settings, sample_df):
+    class NoCallLLM(FakeLLM):
+        def chat(self, system, user):
+            raise AssertionError("no debe llamar al LLM")
+
+    agent = make_agent(settings, sample_df, NoCallLLM())
+    agent.vs = None
+    ans = agent.ask("¿Qué opinan de la empresa en el mes 9?")
+    assert ans.parsed.out_of_window == [9] and "no hay datos para Mes 9" in ans.text and ans.evidence == []
+
+
+def test_net_index_interpretation():
+    assert analytics.interpret_net(11.8) == "percepción positiva"
+    assert analytics.interpret_net(-0.9).startswith("percepción equilibrada")
+    assert analytics.interpret_net(-30.4) == "percepción negativa"
