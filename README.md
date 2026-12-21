@@ -13,11 +13,11 @@ lenguaje natural **citando los comentarios que sustentan cada respuesta**, más 
 ```
  Fuentes públicas            Pipeline de datos (Python)                       Consumo
  ─────────────────           ───────────────────────────────────────          ─────────────────────────
- Google Play (reseñas) ─┐    collect → limpieza → anonimización →            ┌─ Chatbot (Streamlit / CLI)
- App Store (reseñas)  ──┤    asignación Mes/Temporada → filtro de            │    ├─ parser de periodo e intención
- Google News (web)    ──┼──► relevancia → deduplicación → sentimiento ──►    │    ├─ métricas exactas (pandas)
- Reddit (posts/coment.)─┤    (pysentimiento) → taxonomía de negocio          │    ├─ RAG: ChromaDB + embeddings
- CSV manual (redes)   ──┘          │                     │                   │    └─ LLM local (Ollama) con citas
+ YouTube Data API v3 ──┐    collect → limpieza → filtro de ruido →          ┌─ Chatbot (Streamlit / CLI)
+ Google Maps (Places) ─┤    anonimización → Mes/Temporada → relevancia →    │    ├─ parser de periodo e intención
+ Google Play (reseñas)─┼──► deduplicación → voz (cliente/marca/medio) → ──►  │    ├─ métricas exactas (pandas)
+ Google News (web)    ─┤    sentimiento (pysentimiento) → taxonomía         │    ├─ RAG: ChromaDB + embeddings
+ Reddit · CSV manual  ─┘          │                     │                   │    └─ LLM local (Ollama) con citas
                                    ▼                     ▼                   ├─ Tablero de indicadores
                          SQLite + CSV (base)    ChromaDB (vectores)  ────────┘
                                                                               logs/consultas.jsonl (trazas)
@@ -44,6 +44,19 @@ juicio cualitativo ("principales quejas"). Por eso:
 | 4. Evaluación | 16 preguntas (6 del enunciado + 10 de variación y casos límite) | Exactitud de filtros, % respuestas con citas, validez de citas, juez LLM, latencia |
 | 5. Despliegue | Docker Compose: Ollama + descarga de modelos + app | Healthchecks, usuario sin privilegios, configuración por variables de entorno |
 | 6. Monitoreo | Traza por consulta (pregunta, filtros, evidencia, citas, latencia, versión de prompt) | `logs/consultas.jsonl` |
+
+### Base recolectada (21-dic-2026)
+
+| Fuente | Registros | Acceso |
+|---|---:|---|
+| YouTube (canal oficial y videos que mencionan la marca, con comentarios) | 866 | YouTube Data API v3 (oficial) |
+| Google Maps (reseñas de 17 tiendas) | 54 | Places API (New) (oficial) |
+| Google News (prensa) | 6 | RSS público |
+| Google Play (app `com.alkomprar.www.twa`) | 4 | google-play-scraper |
+| **Total** (969 crudos → 930 tras calidad) | **930** | |
+
+Cada registro se clasifica por **voz**: `marca` (publicaciones y respuestas del canal oficial), `opinion_cliente`,
+`medio` o `contenido_terceros`. El sentimiento y las quejas se calculan solo sin la voz de la marca.
 
 ## 3. Instalación y ejecución
 
@@ -114,6 +127,10 @@ data/           raw/ (crudo por fuente) y processed/ (opiniones.sqlite, opinione
 
 ## 7. Limitaciones encontradas
 
+- **Reddit** bloquea el acceso anónimo a su API JSON (HTTP 403); el recolector queda listo y documentado.
+- **Google Maps** entrega como máximo 5 reseñas "más relevantes" por tienda: sirve para entender motivos de queja, no
+  para estimar la satisfacción promedio.
+- La **API key de Google** se lee de `.env` (nunca se versiona) y se oculta en logs y mensajes de error.
 - **Facebook, Instagram y X** prohíben la extracción automatizada en sus términos de uso y sus APIs oficiales requieren
   aprobación de la empresa dueña de la cuenta. No se extrajeron automáticamente; se dejó un importador
   (`data/raw/manual/*.csv`) para incorporar comentarios recolectados manualmente o vía API oficial.
