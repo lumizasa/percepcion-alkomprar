@@ -95,7 +95,7 @@ def process(s: Settings, sentiment_backend: str = "auto") -> pd.DataFrame:
     df = _read_raw(s.raw_dir)
     funnel = {"crudos": len(df)}
 
-    df["published_at"] = pd.to_datetime(df["published_at"], errors="coerce", utc=True).dt.tz_localize(None)
+    df["published_at"] = pd.to_datetime(df["published_at"], format="mixed", errors="coerce", utc=True).dt.tz_localize(None)
     df["text"] = df["text"].fillna("").map(clean.normalize).map(clean.anonymize_text)
     df = df[df["text"].str.len() >= 8]
     funnel["con_texto"] = len(df)

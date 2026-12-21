@@ -17,6 +17,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+from difflib import SequenceMatcher
 from typing import Any
 
 import pandas as pd
@@ -31,6 +32,10 @@ from .query_parser import ParsedQuery, parse
 
 logger = logging.getLogger(__name__)
 CITE_RE = re.compile(r"\[(\d{1,2})\]")
+OPP_RE = re.compile(r"Oportunidad\s*:\s*(.*)$", re.IGNORECASE)
+# Eco del formato de la evidencia: "(2026-07-06, youtube, positivo)" o "(positivo)" al inicio de la viñeta.
+ECHO_RE = re.compile(r"^(\[\d{1,2}\]\s*)*\((?:[^()]*,\s*)?(?:tono\s+)?(positivo|negativo|neutral)\)\s*", re.IGNORECASE)
+NO_EVIDENCE = "No hay comentarios de clientes que respalden este punto"
 
 INTENT_HINTS = {
     "quejas": "quejas reclamos problemas mala experiencia",
@@ -95,7 +100,8 @@ class PerceptionAgent:
                     SYSTEM.format(company=self.settings.company_name),
                     USER.format(question=question, scope=parsed.scope_label, data=data,
                                 evidence=_format_evidence(evidence)),
-                ).strip()
+                )
+                voice = clean_voice(voice)
             except LLMUnavailableError as exc:
                 error = str(exc)
                 voice = _fallback_voice(evidence)
@@ -110,27 +116,27 @@ class PerceptionAgent:
 
     # ------------------------------------------------------------------
     def _retrieve(self, parsed: ParsedQuery, subset: pd.DataFrame) -> list[dict[str, Any]]:
-        if "tipo" in subset.columns and "promociones" not in parsed.intents:
-            subset = subset[subset["tipo"] != "marca"]  # la voz de la marca no es evidencia de percepción
+        # Evidencia = solo voz del cliente: ni la marca, ni medios, ni canales de terceros.
+        if "tipo" in subset.columns:
+            subset = subset[subset["tipo"] == "opinion_cliente"]
         if subset.empty:
             return []
         k = self.settings.top_k
         sentiment = ("negativo" if "quejas" in parsed.intents
                      else "positivo" if "positivos" in parsed.intents else None)
         query = parsed.question + " " + " ".join(INTENT_HINTS.get(i, "") for i in parsed.intents)
-        exclude_marca = "promociones" not in parsed.intents
         valid = set(subset["id"])
         ids: list[str] = []
         if self.vs is not None:
             try:
-                ids = [i for i, _ in self.vs.search(query, k, parsed.months or None, sentiment,
-                                                    exclude_marca=exclude_marca)]
+                ids = [i for i, _ in self.vs.search(query, 2 * k, parsed.months or None, sentiment,
+                                                    tipo="opinion_cliente")]
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Búsqueda vectorial falló (%s); se usa recuperación léxica.", exc)
         ids = [i for i in ids if i in valid]
         if len(ids) < min(3, len(subset)):  # índice vacío o desalineado: completar con recuperación léxica
-            ids += [i for i in _lexical_rank(subset, query, k, sentiment) if i not in ids]
-            ids = ids[:k]
+            ids += [i for i in _lexical_rank(subset, query, 2 * k, sentiment) if i not in ids]
+        ids = _dedupe_similar(subset.set_index("id")["text"], ids)[:k]
         rows = subset.set_index("id").loc[ids].reset_index()
         return [{
             "id": r["id"], "mes": int(r["mes"]), "fuente": r["source"], "tipo": r.get("tipo", "opinion_cliente"),
@@ -158,8 +164,56 @@ class PerceptionAgent:
 def _format_evidence(evidence: list[dict[str, Any]]) -> str:
     if not evidence:
         return "(sin comentarios para este periodo)"
-    return "\n".join(f"[{i}] ({e['fecha']}, {e['fuente']}, {e['sentimiento']}) {e['texto'][:300]}"
+    return "\n".join(f"[{i}] (tono {e['sentimiento']}) {e['texto'][:300]}"
                      for i, e in enumerate(evidence, 1))
+
+
+def _dedupe_similar(texts: pd.Series, ids: list[str], threshold: float = 0.8) -> list[str]:
+    """Quita comentarios casi idénticos (p. ej. la misma reseña en dos tiendas) para no repetir viñetas."""
+    kept: list[str] = []
+    for i in ids:
+        t = str(texts[i]).lower()[:200]
+        if all(SequenceMatcher(None, t, str(texts[j]).lower()[:200]).ratio() < threshold for j in kept):
+            kept.append(i)
+    return kept
+
+
+def clean_voice(text: str) -> str:
+    """Normaliza la salida del LLM: viñetas sin eco del formato de evidencia, citas al final y sin
+    duplicar, sin viñetas repetidas ni líneas de instrucción, y una sola línea de Oportunidad."""
+    bullets: list[tuple[str, list[str]]] = []
+    opportunity = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        m = OPP_RE.search(line)
+        if m:
+            opp = m.group(1).strip(" .…") if m.group(1) else ""
+            opportunity = opportunity or opp
+            line = line[:m.start()].strip()
+            if not line:
+                continue
+        if not line.startswith(("-", "*", "•")):
+            continue
+        body = line.lstrip("-*• ").strip()
+        cites = list(dict.fromkeys(CITE_RE.findall(body)))
+        body = CITE_RE.sub("", ECHO_RE.sub("", body)).strip(" .")
+        if len(body) > 220:  # el modelo pegó el comentario textual: se corta en una palabra completa
+            body = body[:220].rsplit(" ", 1)[0] + "…"
+        if not body or NO_EVIDENCE in body:
+            continue
+        dup = next((cs for b, cs in bullets if SequenceMatcher(None, body.lower(), b.lower()).ratio() > 0.85), None)
+        if dup is not None:  # viñeta repetida: se conserva una sola, con las citas de ambas
+            dup.extend(c for c in cites if c not in dup)
+            continue
+        bullets.append((body, cites))
+    lines = [f"- {b.rstrip('…')}" + (" " + "".join(f"[{c}]" for c in cs) if cs else "")
+             + ("…" if b.endswith("…") else "" if b.endswith(("!", "?")) else ".")
+             for b, cs in bullets] or [f"- {NO_EVIDENCE}."]
+    if opportunity:
+        lines.append(f"Oportunidad: {opportunity[0].upper()}{opportunity[1:]}.")
+    return "\n".join(lines)
 
 
 def _lexical_rank(df: pd.DataFrame, query: str, k: int, sentiment: str | None) -> list[str]:

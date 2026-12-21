@@ -232,7 +232,7 @@ def data_section(stats: dict[str, Any], intents: list[str] | None = None) -> str
         lines.append("- Índice neto por mes: " + "; ".join(
             f"Mes {r['mes']}: {_dec(r['indice_neto'])} ({r['registros']})" for r in stats["por_mes"]))
     if "quejas" in intents or "general" in intents:
-        q = stats["quejas"][:4]
+        q = stats["quejas"][:6]
         lines.append("- Principales motivos de queja: " + ("; ".join(
             f"{r['tema']} ({_n(r['menciones'], 'mención', 'menciones')})" for r in q) if q else "sin quejas registradas en el periodo"))
     if "promociones" in intents or "general" in intents:

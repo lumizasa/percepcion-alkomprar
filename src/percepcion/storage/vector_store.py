@@ -37,10 +37,10 @@ class VectorStore:
             logger.info("Indexados %d/%d", min(i + batch_size, len(df)), len(df))
 
     def search(self, query: str, k: int, months: list[int] | None = None,
-               sentiment: str | None = None, exclude_marca: bool = False) -> list[tuple[str, float]]:
+               sentiment: str | None = None, tipo: str | None = None) -> list[tuple[str, float]]:
         filters: list[dict] = []
-        if exclude_marca:
-            filters.append({"tipo": {"$ne": "marca"}})
+        if tipo:
+            filters.append({"tipo": tipo})
         if months:
             filters.append({"mes": {"$in": months}})
         if sentiment:

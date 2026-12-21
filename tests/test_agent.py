@@ -97,3 +97,25 @@ def test_answer_has_data_block_and_customer_voice(settings, sample_df):
     ans = agent.ask("¿Cuáles fueron las principales quejas durante el Mes 1?")
     assert ans.text.startswith("**Datos calculados para")
     assert "**Lo que dicen los clientes**" in ans.text
+
+
+def test_clean_voice_normalizes_llm_output():
+    from percepcion.chatbot.agent import clean_voice
+
+    raw = """- [1][3] Los clientes destacan la buena atención [1][3].
+- [2] (2026-07-07, youtube, positivo) Un cliente celebra la campaña. Oportunidad: ... Hacer más campañas.
+- [5] (tono positivo) Un cliente celebra la campaña [5].
+- No hay comentarios de clientes que respalden este punto.
+Oportunidad: Otra cosa."""
+    out = clean_voice(raw)
+    assert out.splitlines() == [
+        "- Los clientes destacan la buena atención [1][3].",
+        "- Un cliente celebra la campaña [2][5].",
+        "Oportunidad: Hacer más campañas.",
+    ]
+
+
+def test_evidence_is_customer_voice_only(settings, sample_df):
+    agent = PerceptionAgent(settings, llm=FakeLLM(), vector_store=None, df=sample_df)
+    ans = agent.ask("¿Qué descuentos o promociones generaron mayor interacción?")
+    assert all(e["tipo"] == "opinion_cliente" for e in ans.evidence)

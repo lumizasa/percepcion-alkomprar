@@ -28,7 +28,10 @@ def load(db_path: Path) -> pd.DataFrame:
             f"No existe la base {db_path}. Ejecute primero: python -m percepcion.pipeline all"
         )
     with closing(sqlite3.connect(db_path)) as con:
-        df = pd.read_sql("SELECT * FROM opiniones", con, parse_dates=["published_at"])
+        df = pd.read_sql("SELECT * FROM opiniones", con)
+    # format="mixed": las fuentes guardan fechas con y sin microsegundos; inferir el formato
+    # de la primera fila convertía el resto en NaT.
+    df["published_at"] = pd.to_datetime(df["published_at"], format="mixed", errors="coerce")
     for c in LIST_COLS:
         df[c] = df[c].apply(lambda v: json.loads(v) if isinstance(v, str) else [])
     return df
