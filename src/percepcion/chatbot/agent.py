@@ -26,6 +26,7 @@ from ..config import Settings
 from ..processing.periods import build_periods
 from ..storage import db
 from . import analytics
+from .grounding import supports
 from .llm import LLMUnavailableError, OllamaClient
 from .prompts import PROMPT_VERSION, SYSTEM, USER
 from .query_parser import ParsedQuery, parse
@@ -36,6 +37,9 @@ OPP_RE = re.compile(r"Oportunidad\s*:\s*(.*)$", re.IGNORECASE)
 # Eco del formato de la evidencia: "(2026-07-06, youtube, positivo)" o "(positivo)" al inicio de la viñeta.
 ECHO_RE = re.compile(r"^(\[\d{1,2}\]\s*)*\((?:[^()]*,\s*)?(?:tono\s+)?(positivo|negativo|neutral)\)\s*", re.IGNORECASE)
 NO_EVIDENCE = "No hay comentarios de clientes que respalden este punto"
+METRIC_RE = re.compile(r"\b(interacci[oó]n|interacciones|vistas|alcance|visualizaciones)\b", re.IGNORECASE)
+SOURCE_NAMES = {"youtube": "YouTube", "google_maps": "Google Maps", "google_play": "Google Play",
+                "google_news": "Google News", "app_store": "App Store", "reddit": "Reddit", "manual": "Manual"}
 
 INTENT_HINTS = {
     "quejas": "quejas reclamos problemas mala experiencia",
@@ -56,6 +60,7 @@ class Answer:
     invalid_citations: list[str]
     latency_s: float
     model: str
+    dropped_citations: int = 0
     trace_id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
     error: str | None = None
 
@@ -85,6 +90,7 @@ class PerceptionAgent:
         stats = analytics.summarize(subset)
         evidence = self._retrieve(parsed, subset)
         error = None
+        dropped = 0
         if parsed.out_of_window:
             meses = ", ".join(f"Mes {m}" for m in parsed.out_of_window)
             text = (f"El análisis cubre del Mes 1 al Mes {self.settings.n_months}; no hay datos para {meses}. "
@@ -101,16 +107,19 @@ class PerceptionAgent:
                     USER.format(question=question, scope=parsed.scope_label, data=data,
                                 evidence=_format_evidence(evidence)),
                 )
-                voice = clean_voice(voice)
+                voice, dropped = clean_voice(voice, evidence)
             except LLMUnavailableError as exc:
                 error = str(exc)
                 voice = _fallback_voice(evidence)
             text = f"**Datos calculados para {parsed.scope_label}**\n{data}\n\n**Lo que dicen los clientes**\n{voice}"
+            quotes = cited_quotes(voice, evidence)
+            if quotes:
+                text += f"\n\n**Comentarios citados**\n{quotes}"
         refs = list(dict.fromkeys(CITE_RE.findall(text)))
         cited = [evidence[int(r) - 1]["id"] for r in refs if 1 <= int(r) <= len(evidence)]
         invalid = [r for r in refs if not 1 <= int(r) <= len(evidence)]
         ans = Answer(question, text, parsed, stats, evidence, cited, invalid, round(time.perf_counter() - t0, 2),
-                     self.llm.model, error=error)
+                     self.llm.model, dropped_citations=dropped, error=error)
         self._log(ans)
         return ans
 
@@ -119,6 +128,13 @@ class PerceptionAgent:
         # Evidencia = solo voz del cliente: ni la marca, ni medios, ni canales de terceros.
         if "tipo" in subset.columns:
             subset = subset[subset["tipo"] == "opinion_cliente"]
+        # Según la intención, se prefieren comentarios del tema (campañas o productos) si hay suficientes.
+        topic_col = ("promociones" if "promociones" in parsed.intents
+                     else "categorias" if {"productos", "positivos"} & set(parsed.intents) else None)
+        if topic_col and topic_col in subset.columns:
+            on_topic = subset[subset[topic_col].apply(lambda v: isinstance(v, list) and len(v) > 0)]
+            if len(on_topic) >= 3:
+                subset = on_topic
         if subset.empty:
             return []
         k = self.settings.top_k
@@ -129,12 +145,12 @@ class PerceptionAgent:
         ids: list[str] = []
         if self.vs is not None:
             try:
-                ids = [i for i, _ in self.vs.search(query, 2 * k, parsed.months or None, sentiment,
+                ids = [i for i, _ in self.vs.search(query, 6 * k, parsed.months or None, sentiment,
                                                     tipo="opinion_cliente")]
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Búsqueda vectorial falló (%s); se usa recuperación léxica.", exc)
         ids = [i for i in ids if i in valid]
-        if len(ids) < min(3, len(subset)):  # índice vacío o desalineado: completar con recuperación léxica
+        if len(ids) < min(k, len(subset)):  # índice vacío o desalineado: completar con recuperación léxica
             ids += [i for i in _lexical_rank(subset, query, 2 * k, sentiment) if i not in ids]
         ids = _dedupe_similar(subset.set_index("id")["text"], ids)[:k]
         rows = subset.set_index("id").loc[ids].reset_index()
@@ -151,7 +167,8 @@ class PerceptionAgent:
             "trace_id": ans.trace_id, "timestamp": datetime.now().isoformat(timespec="seconds"),
             "question": ans.question, "months": ans.parsed.months, "intents": ans.parsed.intents,
             "n_records": ans.stats["registros"], "evidence_ids": [e["id"] for e in ans.evidence],
-            "cited_ids": ans.cited_ids, "invalid_citations": ans.invalid_citations, "latency_s": ans.latency_s, "model": ans.model,
+            "cited_ids": ans.cited_ids, "invalid_citations": ans.invalid_citations,
+            "dropped_citations": ans.dropped_citations, "latency_s": ans.latency_s, "model": ans.model,
             "prompt_version": PROMPT_VERSION, "error": ans.error, "answer": ans.text,
         }
         try:
@@ -178,9 +195,14 @@ def _dedupe_similar(texts: pd.Series, ids: list[str], threshold: float = 0.8) ->
     return kept
 
 
-def clean_voice(text: str) -> str:
+def clean_voice(text: str, evidence: list[dict[str, Any]] | None = None) -> tuple[str, int]:
     """Normaliza la salida del LLM: viñetas sin eco del formato de evidencia, citas al final y sin
-    duplicar, sin viñetas repetidas ni líneas de instrucción, y una sola línea de Oportunidad."""
+    duplicar, sin viñetas repetidas ni líneas de instrucción, y una sola línea de Oportunidad.
+
+    Con ``evidence``, además descarta las citas que no respaldan la viñeta (``grounding.supports``)
+    y las viñetas que se quedan sin respaldo. Devuelve el texto y el número de citas descartadas.
+    """
+    dropped = 0
     bullets: list[tuple[str, list[str]]] = []
     opportunity = ""
     for raw in text.splitlines():
@@ -201,8 +223,17 @@ def clean_voice(text: str) -> str:
         body = CITE_RE.sub("", ECHO_RE.sub("", body)).strip(" .")
         if len(body) > 220:  # el modelo pegó el comentario textual: se corta en una palabra completa
             body = body[:220].rsplit(" ", 1)[0] + "…"
-        if not body or NO_EVIDENCE in body:
-            continue
+        if not body or NO_EVIDENCE in body or METRIC_RE.search(body):
+            continue  # las métricas ya están en "Datos"; aquí solo va la voz del cliente
+        if evidence is not None:
+            kept = [c for c in cites if 1 <= int(c) <= len(evidence) and supports(
+                body, evidence[int(c) - 1]["texto"], evidence[int(c) - 1]["sentimiento"])]
+            dropped += len(cites) - len(kept)
+            cites = kept
+            if not cites:
+                continue
+            if any(set(cites) <= set(cs) for _, cs in bullets):  # misma evidencia ya resumida
+                continue
         dup = next((cs for b, cs in bullets if SequenceMatcher(None, body.lower(), b.lower()).ratio() > 0.85), None)
         if dup is not None:  # viñeta repetida: se conserva una sola, con las citas de ambas
             dup.extend(c for c in cites if c not in dup)
@@ -213,7 +244,18 @@ def clean_voice(text: str) -> str:
              for b, cs in bullets] or [f"- {NO_EVIDENCE}."]
     if opportunity:
         lines.append(f"Oportunidad: {opportunity[0].upper()}{opportunity[1:]}.")
-    return "\n".join(lines)
+    return "\n".join(lines), dropped
+
+
+def cited_quotes(text: str, evidence: list[dict[str, Any]], width: int = 140) -> str:
+    """Fragmento literal, con fecha y fuente, de cada comentario citado: cada cita es verificable."""
+    refs = sorted({int(r) for r in CITE_RE.findall(text) if 1 <= int(r) <= len(evidence)})
+    out = []
+    for r in refs:
+        e = evidence[r - 1]
+        frag = e["texto"] if len(e["texto"]) <= width else e["texto"][:width].rsplit(" ", 1)[0] + "…"
+        out.append(f"[{r}] {e['fecha']}, {SOURCE_NAMES.get(e['fuente'], e['fuente'])}: \"{frag}\"")
+    return "\n".join(out)
 
 
 def _lexical_rank(df: pd.DataFrame, query: str, k: int, sentiment: str | None) -> list[str]:

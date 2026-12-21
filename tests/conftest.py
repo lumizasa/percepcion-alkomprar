@@ -45,8 +45,13 @@ class FakeLLM:
 
     def chat(self, system: str, user: str) -> str:
         self.last_user = user
-        refs = [line[1:line.index("]")] for line in user.splitlines() if line.startswith("[")]
-        return f"- Respuesta de prueba [{refs[0]}] [99]" if refs else "Sin datos"
+        lines = [line for line in user.splitlines() if line.startswith("[")]
+        if not lines:
+            return "Sin datos"
+        # Resume el primer comentario con sus propias palabras (cita respaldada) e inventa una cita [99].
+        first = lines[0]
+        words = first[first.index(")") + 1:].split()[:8]
+        return f"- Un cliente dice: {' '.join(words)} [{first[1:first.index(']')]}] [99]\nOportunidad: Mejorar."
 
     def embed(self, texts):
         return [[0.0] for _ in texts]

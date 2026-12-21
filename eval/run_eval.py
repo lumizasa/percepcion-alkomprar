@@ -63,6 +63,13 @@ def sentiment_vs_rating(df) -> dict:
             "concordancia_pct": round(100 * float((r.loc[polar, "sentimiento"] == expected[polar]).mean()), 1)}
 
 
+def _dropped_pct(rows: list[dict]) -> float | None:
+    """% de las citas que propuso el LLM que se descartaron por no respaldar su viñeta."""
+    shown = sum(r.get("citas_mostradas", 0) for r in rows)
+    dropped = sum(r.get("citas_descartadas", 0) for r in rows)
+    return round(100 * dropped / (shown + dropped), 1) if shown + dropped else None
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--judge", action="store_true")
@@ -89,10 +96,12 @@ def main() -> None:
         if agent:
             ans = agent.ask(c["question"])
             in_scope = {e["id"] for e in ans.evidence if not p.months or e["mes"] in p.months}
-            # Una cita es válida si apunta a un comentario entregado y del periodo pedido.
+            # citas_existentes: toda cita mostrada apunta a un comentario entregado y del periodo pedido.
+            # citas propuestas/descartadas: cuántas citas del LLM no respaldaban su viñeta (grounding).
             row |= {"registros": ans.stats["registros"], "con_citas": bool(ans.cited_ids),
-                    "citas_validas": (all(i in in_scope for i in ans.cited_ids) and not ans.invalid_citations)
+                    "citas_existentes": (all(i in in_scope for i in ans.cited_ids) and not ans.invalid_citations)
                     if (ans.cited_ids or ans.invalid_citations) else None,
+                    "citas_mostradas": len(ans.cited_ids), "citas_descartadas": ans.dropped_citations,
                     "latencia_s": ans.latency_s, "error": ans.error, "respuesta": ans.text}
             if args.judge and ans.evidence:
                 score = judge.chat("Eres un evaluador estricto.", JUDGE.format(
@@ -110,7 +119,8 @@ def main() -> None:
                "filtro_meses_pct": pct("meses_ok"), "intencion_pct": pct("intencion_ok")}
     if agent:
         lat = sorted(r["latencia_s"] for r in rows)
-        summary |= {"respuestas_con_citas_pct": pct("con_citas"), "citas_validas_pct": pct("citas_validas"),
+        summary |= {"respuestas_con_citas_pct": pct("con_citas"), "citas_existentes_pct": pct("citas_existentes"),
+                    "citas_descartadas_pct": _dropped_pct(rows),
                     "latencia_p50_s": statistics.median(lat), "latencia_p95_s": lat[int(0.95 * (len(lat) - 1))],
                     "sentimiento_vs_estrellas": sentiment_vs_rating(db.load(s.db_path))}
         judged = [r["juez_1a5"] for r in rows if r.get("juez_1a5")]

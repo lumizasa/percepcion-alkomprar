@@ -25,8 +25,9 @@ def test_agent_filters_period_and_validates_citations(settings, sample_df):
     assert ans.parsed.months == [5]
     assert all(e["mes"] == 5 for e in ans.evidence)
     assert ans.evidence[0]["sentimiento"] == "negativo"
-    assert ans.invalid_citations == ["99"]  # cita inventada: se detecta y no cuenta
+    assert ans.dropped_citations == 1  # cita inventada [99]: se descarta y no llega al usuario
     assert ans.cited_ids == [ans.evidence[0]["id"]]
+    assert "**Comentarios citados**" in ans.text
 
 
 def test_agent_without_data_does_not_hallucinate(settings, sample_df):
@@ -107,7 +108,8 @@ def test_clean_voice_normalizes_llm_output():
 - [5] (tono positivo) Un cliente celebra la campaña [5].
 - No hay comentarios de clientes que respalden este punto.
 Oportunidad: Otra cosa."""
-    out = clean_voice(raw)
+    out, dropped = clean_voice(raw)
+    assert dropped == 0
     assert out.splitlines() == [
         "- Los clientes destacan la buena atención [1][3].",
         "- Un cliente celebra la campaña [2][5].",
@@ -119,3 +121,14 @@ def test_evidence_is_customer_voice_only(settings, sample_df):
     agent = PerceptionAgent(settings, llm=FakeLLM(), vector_store=None, df=sample_df)
     ans = agent.ask("¿Qué descuentos o promociones generaron mayor interacción?")
     assert all(e["tipo"] == "opinion_cliente" for e in ans.evidence)
+
+
+def test_unsupported_citations_are_dropped():
+    from percepcion.chatbot.agent import clean_voice
+
+    ev = [{"texto": "Nunca cumplen los tiempos de entrega", "sentimiento": "negativo"},
+          {"texto": "Richard Ríos allá de chismoso", "sentimiento": "neutral"}]
+    out, dropped = clean_voice("- Clientes destacan la buena atención [1].\n- Hay demoras en la entrega [1][2].\n"
+                               "- Campaña con alta interacción [2].", ev)
+    assert out == "- Hay demoras en la entrega [1]."
+    assert dropped == 2

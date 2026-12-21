@@ -8,9 +8,11 @@ solo resume lo que dicen los clientes, citando comentarios, y propone una oportu
 v5: evidencia solo de clientes, sin fechas ni fuentes en el texto (el modelo las copiaba), orden según
 el tono dominante, parafrasear en vez de pegar, una sola oportunidad coherente con los datos.
 La salida se normaliza en código (agent.clean_voice).
+v6: evidencia según intención (campañas o productos), verificación de que cada cita respalda la viñeta
+(grounding.supports) y fragmento literal de cada comentario citado.
 """
 
-PROMPT_VERSION = "v5"
+PROMPT_VERSION = "v6"
 
 SYSTEM = """Eres un analista de Mercadeo de {company}. Las cifras ya se calcularon y se muestran \
 al usuario aparte (DATOS). Tu tarea es SOLO resumir lo que dicen los clientes en los COMENTARIOS.
