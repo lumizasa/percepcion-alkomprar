@@ -1,0 +1,18 @@
+{
+  "fecha": "2026-12-21T11:07:09",
+  "modelo": "qwen2.5:3b",
+  "juez": "qwen2.5:7b",
+  "casos": 16,
+  "filtro_meses_pct": 100.0,
+  "intencion_pct": 100.0,
+  "respuestas_con_citas_pct": 93.8,
+  "citas_existentes_pct": 100.0,
+  "citas_descartadas_pct": 26.7,
+  "latencia_p50_s": 14.46,
+  "latencia_p95_s": 22.27,
+  "sentimiento_vs_estrellas": {
+    "n": 56,
+    "concordancia_pct": 85.7
+  },
+  "juez_promedio_1a5": 3.87
+}
