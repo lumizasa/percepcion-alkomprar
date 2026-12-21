@@ -63,7 +63,7 @@ def _tipo(source: str, extra: object) -> str:
         return "marca"
     if source == "google_news":
         return "medio"
-    if source == "youtube" and t == "video":
+    if source == "youtube" and t in ("video", "respuesta_autor"):
         return "contenido_terceros"
     return "opinion_cliente"
 
@@ -95,6 +95,8 @@ def process(s: Settings, sentiment_backend: str = "auto") -> pd.DataFrame:
     df["text"] = df["text"].fillna("").map(clean.normalize).map(clean.anonymize_text)
     df = df[df["text"].str.len() >= 8]
     funnel["con_texto"] = len(df)
+    df = df[~df["text"].map(clean.is_noise)]
+    funnel["sin_ruido"] = len(df)
 
     periods = build_periods(s.period_end, s.n_months)
     assigned = df["published_at"].map(lambda ts: assign_period(None if pd.isna(ts) else ts.to_pydatetime(),
@@ -108,7 +110,7 @@ def process(s: Settings, sentiment_backend: str = "auto") -> pd.DataFrame:
     # Relevancia: noticias y Reddit deben mencionar la empresa (o ser comentarios de un hilo que la menciona).
     is_review = df["source"].isin(REVIEW_SOURCES)
     is_thread_comment = df["extra"].map(lambda e: isinstance(e, dict) and e.get("tipo") in (
-        "comentario", "publicacion_marca", "respuesta_marca"))
+        "comentario", "publicacion_marca", "respuesta_marca", "respuesta_autor"))
     relevant = is_review | is_thread_comment | (df["title"].fillna("") + " " + df["text"]).map(
         lambda t: clean.mentions_company(t, s.search_terms))
     df = df[relevant]

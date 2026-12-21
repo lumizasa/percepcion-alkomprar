@@ -47,5 +47,5 @@ def test_process_end_to_end(settings):
     assert df["autor_hash"].isna().sum() == 1  # la noticia no tiene autor
     assert "<i>" not in " ".join(df["text"])
     comment = df[(df["source"] == "youtube") & (df["tipo"] == "opinion_cliente")].iloc[0]
-    assert "Black Friday" in comment["promociones"]
+    assert "Black Friday / Black Days" in comment["promociones"]
     assert (settings.processed_dir / "opiniones.csv").exists()

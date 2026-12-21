@@ -53,3 +53,22 @@ def strip_accents(text: str) -> str:
 def mentions_company(text: str, terms: list[str]) -> bool:
     t = strip_accents(text.lower())
     return any(strip_accents(term.lower()) in t for term in terms)
+
+
+WORD_RE = re.compile(r"[a-záéíóúüñ]+", re.IGNORECASE)
+CONSONANT_RUN_RE = re.compile(r"[^aeiouáéíóúü\W\d_]{5,}", re.IGNORECASE)
+
+
+def is_noise(text: str) -> bool:
+    """Descarta registros sin contenido analizable.
+
+    - Solo emojis o menciones ("@usuario ❤❤"): no expresan una opinión clasificable.
+    - Texto aleatorio de teclado ("wosoq dlwppow zkessjww"): palabras sin vocales
+      o con rachas largas de consonantes.
+    """
+    words = WORD_RE.findall(MENTION_RE.sub(" ", text.replace("@usuario", " ")))
+    if len(words) < 2 and sum(len(w) for w in words) < 6:
+        return True
+    gibberish = [w for w in words if len(w) >= 4 and (CONSONANT_RUN_RE.search(w)
+                                                      or not re.search(r"[aeiouáéíóúü]", w, re.IGNORECASE))]
+    return len(gibberish) / max(len(words), 1) > 0.3

@@ -120,11 +120,13 @@ class YouTubeCollector(BaseCollector):
                         continue
                     author_channel = cs.get("authorChannelId", {}).get("value")
                     by_brand = author_channel in self.brand_channel_ids
+                    by_owner = author_channel == sn.get("channelId")  # el dueño del video responde
                     yield RawRecord(
                         source=self.name, source_detail=sn.get("channelTitle"), text=cs.get("textDisplay", ""),
                         published_at=ts, url=f"{url}&lc={c['id']}", author=cs.get("authorDisplayName"),
                         engagement=int(cs.get("likeCount", 0)),
-                        extra={"tipo": "respuesta_marca" if by_brand else "comentario", "video": sn.get("title"),
+                        extra={"tipo": "respuesta_marca" if by_brand else "respuesta_autor" if by_owner
+                               else "comentario", "video": sn.get("title"),
                                "video_de_marca": is_brand},
                     )
             token = page.get("nextPageToken")

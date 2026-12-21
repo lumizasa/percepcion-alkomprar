@@ -18,7 +18,11 @@ CATEGORIES: dict[str, list[str]] = {
 }
 
 PROMOTIONS: dict[str, list[str]] = {
-    "Black Friday": ["black friday", "blackfriday", "black days"],
+    "Black Friday / Black Days": ["black friday", "blackfriday", "black days"],
+    "Campaña Mundial / Richard Ríos": ["richard rios", "richard", "mundial", "seleccion colombia", "la sele",
+                                       "futbol", "partido"],
+    "Aniversario Alkomprar": ["aniversario"],
+    "Gangas / Mega Tecno": ["ganga", "mega tecno"],
     "Cyber Monday / Cyber días": ["cyber", "ciber"],
     "Día sin IVA": ["sin iva", "dia sin iva"],
     "Hot Sale": ["hot sale"],

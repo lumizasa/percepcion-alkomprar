@@ -32,7 +32,7 @@ def test_mentions_company_without_accents():
 def test_tagging_business_taxonomy():
     t = tag("La nevera que compré en Black Friday no ha llegado, pésima entrega", "negativo")
     assert "Electrodomésticos" in t["categorias"]
-    assert "Black Friday" in t["promociones"]
+    assert "Black Friday / Black Days" in t["promociones"]
     assert "Entregas y envíos" in t["quejas"]
 
 
@@ -64,7 +64,7 @@ def test_normalize_strips_html_tags():
 
 
 def test_promotion_detected_from_video_context():
-    assert "Black Friday" in tag("Ya compré el mío, buenísimo", "positivo", "Black Friday Alkomprar 2026")["promociones"]
+    assert "Black Friday / Black Days" in tag("Ya compré el mío, buenísimo", "positivo", "Black Friday Alkomprar 2026")["promociones"]
 
 
 def test_api_keys_are_redacted_from_errors():
@@ -72,3 +72,13 @@ def test_api_keys_are_redacted_from_errors():
 
     msg = redact("403 for url: https://www.googleapis.com/youtube/v3/search?q=x&key=AIzaSECRET123&part=id")
     assert "AIzaSECRET123" not in msg and "key=***" in msg
+
+
+def test_noise_filter():
+    from percepcion.processing.clean import is_noise
+
+    assert is_noise("@usuario ❤❤❤")
+    assert is_noise("wosoq😂🎉dlwppow zkessjwwozkddjdjdjdsjzjsnzjqq ddkdloi")
+    assert not is_noise("No lo recomiendo mal servicio")
+    assert not is_noise("Que cuesta una nevera apartamentera")
+    assert not is_noise("Papasote")  # una palabra con sentido se conserva
