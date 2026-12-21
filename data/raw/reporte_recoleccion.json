@@ -1,0 +1,18 @@
+{
+  "since": "2026-07-01T00:00:00",
+  "run_at": "2026-12-21T07:54:52",
+  "sources": {
+    "google_play": {
+      "registros": 4,
+      "error": null
+    },
+    "google_news": {
+      "registros": 20,
+      "error": null
+    },
+    "youtube": {
+      "registros": 891,
+      "error": null
+    }
+  }
+}
