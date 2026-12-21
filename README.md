@@ -1,3 +1,130 @@
-# Percepción de clientes con IA
+# Percepción de clientes con IA — Alkomprar
 
-(Documentación completa en construcción.)
+Solución que **recolecta opiniones públicas** sobre la empresa, las **procesa y clasifica** (sentimiento, productos,
+promociones y motivos de queja) y las pone a disposición de Mercadeo mediante un **chatbot local** que responde en
+lenguaje natural **citando los comentarios que sustentan cada respuesta**, más un tablero de indicadores.
+
+> Prueba técnica · Analista Soluciones IA · Luis Miguel Isaza Giraldo
+
+---
+
+## 1. Arquitectura
+
+```
+ Fuentes públicas            Pipeline de datos (Python)                       Consumo
+ ─────────────────           ───────────────────────────────────────          ─────────────────────────
+ Google Play (reseñas) ─┐    collect → limpieza → anonimización →            ┌─ Chatbot (Streamlit / CLI)
+ App Store (reseñas)  ──┤    asignación Mes/Temporada → filtro de            │    ├─ parser de periodo e intención
+ Google News (web)    ──┼──► relevancia → deduplicación → sentimiento ──►    │    ├─ métricas exactas (pandas)
+ Reddit (posts/coment.)─┤    (pysentimiento) → taxonomía de negocio          │    ├─ RAG: ChromaDB + embeddings
+ CSV manual (redes)   ──┘          │                     │                   │    └─ LLM local (Ollama) con citas
+                                   ▼                     ▼                   ├─ Tablero de indicadores
+                         SQLite + CSV (base)    ChromaDB (vectores)  ────────┘
+                                                                              logs/consultas.jsonl (trazas)
+```
+
+**Decisión clave — enfoque híbrido.** Las preguntas de Mercadeo combinan filtros exactos ("durante el mes 5") con
+juicio cualitativo ("principales quejas"). Por eso:
+
+1. Un **parser determinístico** interpreta el periodo (mes, rango, temporada, nombre de mes) y la intención.
+2. Las **cifras** (volumen, % de sentimiento, índice neto, temas más mencionados, interacción) se calculan con pandas:
+   el LLM **no cuenta ni inventa números**.
+3. La **evidencia** se recupera por similitud semántica (ChromaDB) *dentro* del periodo filtrado.
+4. El **LLM local** redacta la respuesta citando ids `[a1b2c3d4e5f6]`; las citas se validan contra la evidencia y las
+   inexistentes se descartan.
+5. Si Ollama no está disponible, el sistema responde en **modo degradado** con métricas y evidencia, sin caerse.
+
+## 2. Metodología (CRISP-ML(Q))
+
+| Fase | Qué se hizo | Aseguramiento de calidad |
+|---|---|---|
+| 1. Entendimiento del negocio y los datos | Preguntas de Mercadeo → definición de Mes 1–6 y Temporadas; selección de fuentes que **permiten** el acceso | Revisión de términos de uso de cada plataforma |
+| 2. Ingeniería de datos | Recolectores modulares con reintentos; limpieza, anonimización (Ley 1581/2012), deduplicación, filtro de relevancia | Embudo de calidad (`data/processed/embudo_calidad.json`) |
+| 3. Modelado | Sentimiento con RoBERTuito (pysentimiento); taxonomía de negocio auditable; RAG híbrido | Concordancia sentimiento vs. estrellas de las reseñas |
+| 4. Evaluación | 16 preguntas (6 del enunciado + 10 de variación y casos límite) | Exactitud de filtros, % respuestas con citas, validez de citas, juez LLM, latencia |
+| 5. Despliegue | Docker Compose: Ollama + descarga de modelos + app | Healthchecks, usuario sin privilegios, configuración por variables de entorno |
+| 6. Monitoreo | Traza por consulta (pregunta, filtros, evidencia, citas, latencia, versión de prompt) | `logs/consultas.jsonl` |
+
+## 3. Instalación y ejecución
+
+### Opción A — Docker (recomendada)
+
+Requisitos: Docker Desktop (o Podman) y ~6 GB libres para modelos.
+
+```bash
+cp .env.example .env            # opcional: ajustar modelo, empresa o periodo
+docker compose up --build       # la primera vez descarga los modelos de Ollama
+# abrir http://localhost:8501
+```
+
+La base procesada (`data/processed`) viene incluida. Para generar el índice vectorial dentro del contenedor:
+
+```bash
+docker compose run --rm app python -m percepcion.pipeline index
+```
+
+### Opción B — Local
+
+Requisitos: Python 3.11+ y [Ollama](https://ollama.com/download).
+
+```bash
+ollama pull qwen2.5:3b && ollama pull nomic-embed-text
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -e ".[nlp,dev]"
+python -m percepcion.pipeline all       # recolectar → procesar → indexar
+streamlit run src/percepcion/app/streamlit_app.py
+# o por consola:
+python -m percepcion.chat "¿Cuáles fueron las principales quejas durante el mes 5?"
+```
+
+### Pruebas y evaluación
+
+```bash
+python -m pytest -q                     # pruebas unitarias
+python eval/run_eval.py --judge         # evaluación del chatbot → eval/resultados/
+```
+
+## 4. Configuración
+
+Todo se configura con variables de entorno `PERCEPCION_*` (ver `.env.example`): empresa y términos de búsqueda, ids
+de las apps, fin del periodo (`PERCEPCION_PERIOD_END`; el Mes 6 es ese mes), modelo LLM y de embeddings, host de
+Ollama y número de comentarios de evidencia (`PERCEPCION_TOP_K`).
+
+## 5. Estructura del código
+
+```
+src/percepcion/
+  collectors/   Un recolector por fuente, con contrato común (RawRecord) y reintentos
+  processing/   Limpieza y anonimización, periodos, sentimiento, taxonomía y etiquetado
+  storage/      SQLite/CSV (base de información) y ChromaDB (vectores)
+  chatbot/      Parser, métricas, prompts versionados, cliente Ollama y agente
+  app/          Interfaz Streamlit (chat, tablero, datos)
+  pipeline.py   CLI del pipeline de datos
+  chat.py       Chat por consola
+eval/           Conjunto de evaluación y script de métricas
+tests/          Pruebas unitarias (pytest)
+data/           raw/ (crudo por fuente) y processed/ (opiniones.sqlite, opiniones.csv, chroma/)
+```
+
+## 6. Base de información
+
+`data/processed/opiniones.csv` (y `opiniones.sqlite`): un registro por opinión con `id`, `source`, `source_detail`,
+`published_at`, `mes`, `temporada`, `text` (anonimizado), `url`, `rating`, `engagement`, `sentimiento`,
+`sentimiento_score`, `categorias`, `promociones`, `marcas` y `quejas`.
+
+## 7. Limitaciones encontradas
+
+- **Facebook, Instagram y X** prohíben la extracción automatizada en sus términos de uso y sus APIs oficiales requieren
+  aprobación de la empresa dueña de la cuenta. No se extrajeron automáticamente; se dejó un importador
+  (`data/raw/manual/*.csv`) para incorporar comentarios recolectados manualmente o vía API oficial.
+- **Google News** entrega titular y fragmento, no el artículo completo; refleja la percepción mediática más que la del
+  cliente.
+- Las **reseñas de apps** sesgan la muestra hacia la experiencia digital (app, pagos, entregas).
+- El **Mes 6** puede estar incompleto según la fecha de corte de la recolección.
+- El sentimiento automático puede fallar con ironía; por eso se valida contra las estrellas de las reseñas.
+- El LLM corre en CPU; con un modelo de 3B la respuesta tarda algunos segundos. En producción se recomienda GPU o un
+  servicio administrado (p. ej. Azure OpenAI) detrás de la misma interfaz `OllamaClient`.
+
+## 8. Resultados
+
+Ver [`docs/hallazgos.md`](docs/hallazgos.md) y los resultados de evaluación en `eval/resultados/`.
