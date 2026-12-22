@@ -33,7 +33,8 @@ from .query_parser import ParsedQuery, parse
 
 logger = logging.getLogger(__name__)
 CITE_RE = re.compile(r"\[(\d{1,2})\]")
-OPP_RE = re.compile(r"Oportunidad\s*:\s*(.*)$", re.IGNORECASE)
+# Acepta "Oportunidad:", "**Oportunidad:**", "**Oportunidad**:" y variantes con acento o espacios.
+OPP_RE = re.compile(r"[*_]*\s*Oportunidad(?:es)?\s*[*_]*\s*:\s*[*_]*\s*(.*)$", re.IGNORECASE)
 # Eco del formato de la evidencia: "(2026-07-06, youtube, positivo)" o "(positivo)" al inicio de la viñeta.
 ECHO_RE = re.compile(r"^(\[\d{1,2}\]\s*)*\((?:[^()]*,\s*)?(?:tono\s+)?(positivo|negativo|neutral)\)\s*", re.IGNORECASE)
 NO_EVIDENCE = "No hay comentarios de clientes que respalden este punto"
@@ -61,6 +62,7 @@ class Answer:
     latency_s: float
     model: str
     dropped_citations: int = 0
+    raw_llm: str | None = None
     trace_id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
     error: str | None = None
 
@@ -91,6 +93,7 @@ class PerceptionAgent:
         evidence = self._retrieve(parsed, subset)
         error = None
         dropped = 0
+        raw_voice = None
         if parsed.out_of_window:
             meses = ", ".join(f"Mes {m}" for m in parsed.out_of_window)
             text = (f"El análisis cubre del Mes 1 al Mes {self.settings.n_months}; no hay datos para {meses}. "
@@ -107,7 +110,10 @@ class PerceptionAgent:
                     USER.format(question=question, scope=parsed.scope_label, data=data,
                                 evidence=_format_evidence(evidence)),
                 )
+                raw_voice = voice
                 voice, dropped = clean_voice(voice, evidence)
+                if "**Oportunidad:**" not in voice:  # el modelo a veces omite el cierre: se arma desde los datos
+                    voice += "\n\n" + _default_opportunity(stats, parsed.intents)
             except LLMUnavailableError as exc:
                 error = str(exc)
                 voice = _fallback_voice(evidence)
@@ -119,7 +125,7 @@ class PerceptionAgent:
         cited = [evidence[int(r) - 1]["id"] for r in refs if 1 <= int(r) <= len(evidence)]
         invalid = [r for r in refs if not 1 <= int(r) <= len(evidence)]
         ans = Answer(question, text, parsed, stats, evidence, cited, invalid, round(time.perf_counter() - t0, 2),
-                     self.llm.model, dropped_citations=dropped, error=error)
+                     self.llm.model, dropped_citations=dropped, error=error, raw_llm=raw_voice)
         self._log(ans)
         return ans
 
@@ -169,7 +175,7 @@ class PerceptionAgent:
             "n_records": ans.stats["registros"], "evidence_ids": [e["id"] for e in ans.evidence],
             "cited_ids": ans.cited_ids, "invalid_citations": ans.invalid_citations,
             "dropped_citations": ans.dropped_citations, "latency_s": ans.latency_s, "model": ans.model,
-            "prompt_version": PROMPT_VERSION, "error": ans.error, "answer": ans.text,
+            "prompt_version": PROMPT_VERSION, "error": ans.error, "answer": ans.text, "raw_llm": ans.raw_llm,
         }
         try:
             with self.settings.query_log_path.open("a", encoding="utf-8") as f:
@@ -266,6 +272,19 @@ def _lexical_rank(df: pd.DataFrame, query: str, k: int, sentiment: str | None) -
     score = pool["text"].str.lower().apply(lambda t: sum(w in t for w in terms))
     score = score + pool["engagement"].fillna(0).clip(upper=50) / 50
     return pool.assign(_s=score).sort_values("_s", ascending=False)["id"].head(k).tolist()
+
+
+def _default_opportunity(stats: dict[str, Any], intents: list[str]) -> str:
+    """Oportunidad calculada en código cuando el LLM no la escribe, a partir del hallazgo principal."""
+    if "promociones" in intents and stats["promociones"]:
+        top = stats["promociones"][0]["tema"]
+        action = f"replicar la mecánica de «{top}», la campaña con más interacción, en las próximas temporadas"
+    elif stats["quejas"]:
+        top = stats["quejas"][0]["tema"]
+        action = f"priorizar un plan de mejora en «{top}», el motivo de queja más mencionado, y comunicarlo a los clientes"
+    else:
+        action = "ampliar la escucha de clientes en este periodo para tener una muestra suficiente"
+    return f"**Oportunidad:** {action[0].upper()}{action[1:]}."
 
 
 def _fallback_voice(evidence: list[dict[str, Any]]) -> str:
