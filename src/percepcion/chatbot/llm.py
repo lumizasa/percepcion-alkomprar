@@ -27,7 +27,7 @@ class OllamaClient:
             resp = self._client.chat(
                 model=self.model,
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-                options={"temperature": self.temperature, "num_ctx": 4096, "num_predict": 400},
+                options={"temperature": self.temperature, "num_ctx": 4096, "num_predict": 600},
             )
         except Exception as exc:
             raise LLMUnavailableError(self._hint(exc, self.model)) from exc
