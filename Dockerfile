@@ -14,6 +14,7 @@ WORKDIR /app
 ARG INSTALL_NLP=0
 COPY pyproject.toml README.md ./
 COPY src ./src
+COPY .streamlit ./.streamlit
 RUN pip install --upgrade pip \
  && if [ "$INSTALL_NLP" = "1" ]; then \
       pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install ".[nlp]"; \

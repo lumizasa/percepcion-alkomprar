@@ -15,7 +15,7 @@ dependencies = [
   "google-play-scraper>=1.2",
   "chromadb>=0.5",
   "ollama>=0.4",
-  "streamlit>=1.38",
+  "streamlit>=1.50",
   "plotly>=5.22",
   "pyyaml>=6.0",
 ]
