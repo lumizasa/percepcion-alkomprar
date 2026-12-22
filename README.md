@@ -13,11 +13,11 @@ lenguaje natural **citando los comentarios que sustentan cada respuesta**, más 
 ```
  Fuentes públicas            Pipeline de datos (Python)                       Consumo
  ─────────────────           ───────────────────────────────────────          ─────────────────────────
- YouTube Data API v3 ──┐    collect → limpieza → filtro de ruido →          ┌─ Chatbot (Streamlit / CLI)
- Google Maps (Places) ─┤    anonimización → Mes/Temporada → relevancia →    │    ├─ parser de periodo e intención
- Google Play (reseñas)─┼──► deduplicación → voz (cliente/marca/medio) → ──►  │    ├─ métricas exactas (pandas)
- Google News (web)    ─┤    sentimiento (pysentimiento) → taxonomía         │    ├─ RAG: ChromaDB + embeddings
- Reddit · CSV manual  ─┘          │                     │                   │    └─ LLM local (Ollama) con citas
+ YouTube Data API v3 ──┐    collect → limpieza → filtro de ruido →           ┌─ Chatbot (Streamlit / CLI)
+ Google Maps (Places) ─┤    anonimización → Mes/Temporada → relevancia →     │    ├─ parser de periodo e intención
+ Google Play (reseñas)─┼──► deduplicación → voz (cliente/marca/medio) → ─►   │    ├─ métricas exactas (pandas)
+ Google News (web)    ─┤    sentimiento (pysentimiento) → taxonomía          │    ├─ RAG: ChromaDB + embeddings
+ Reddit · CSV manual  ─┘           │                     │                   │    └─ LLM local (Ollama) con citas
                                    ▼                     ▼                   ├─ Tablero de indicadores
                          SQLite + CSV (base)    ChromaDB (vectores)  ────────┘
                                                                               logs/consultas.jsonl (trazas)
