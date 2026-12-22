@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     llm_model: str = "qwen2.5:3b"
     embedding_model: str = "nomic-embed-text"
     llm_temperature: float = 0.1
-    llm_timeout_s: float = 180.0
+    llm_timeout_s: float = 120.0  # si el modelo se cuelga, se cae al modo sin LLM
 
     # --- Recuperación ------------------------------------------------------
     top_k: int = 8

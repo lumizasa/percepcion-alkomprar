@@ -15,7 +15,7 @@ class LLMUnavailableError(RuntimeError):
 
 class OllamaClient:
     def __init__(self, host: str, model: str, embedding_model: str, temperature: float = 0.1,
-                 timeout_s: float = 180.0) -> None:
+                 timeout_s: float = 120.0) -> None:
         self._client = ollama.Client(host=host, timeout=timeout_s)
         self.host = host
         self.model = model
@@ -27,7 +27,7 @@ class OllamaClient:
             resp = self._client.chat(
                 model=self.model,
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-                options={"temperature": self.temperature, "num_ctx": 4096},
+                options={"temperature": self.temperature, "num_ctx": 4096, "num_predict": 400},
             )
         except Exception as exc:
             raise LLMUnavailableError(self._hint(exc, self.model)) from exc

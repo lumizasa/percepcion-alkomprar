@@ -121,11 +121,11 @@ with tab_dash:
     stats = analytics.summarize(sub)
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Opiniones de clientes", f"{stats['registros']:,}",
+    c1.metric("Opiniones", f"{stats['registros']:,}",
               help=f"Además hay {stats['publicaciones_marca']:,} publicaciones de la marca, que no cuentan como percepción.")
-    c2.metric("Índice neto de sentimiento", stats["indice_neto"], help="% positivos − % negativos")
+    c2.metric("Índice neto", stats["indice_neto"], help="% positivos − % negativos")
     c3.metric("% negativos", f"{stats['sentimiento_pct'].get('negativo', 0)}%")
-    c4.metric("Calificación apps", stats["calificacion_promedio"] or "—")
+    c4.metric("Estrellas", stats["calificacion_promedio"] or "—")
 
     voice = sub[sub["tipo"] != "marca"] if "tipo" in sub.columns else sub  # misma base que los indicadores
     monthly = (voice.groupby(["mes", "sentimiento"]).size().reset_index(name="registros"))
