@@ -112,8 +112,10 @@ class PerceptionAgent:
                 )
                 raw_voice = voice
                 voice, dropped = clean_voice(voice, evidence)
-                if "**Oportunidad:**" not in voice:  # el modelo a veces omite el cierre: se arma desde los datos
-                    voice += "\n\n" + _default_opportunity(stats, parsed.intents)
+                # El cierre se arma desde los datos si el modelo lo omite, y siempre en promociones: ahí el
+                # modelo pequeño tiende a proponer acciones de posventa que no responden la pregunta.
+                if "promociones" in parsed.intents or "**Oportunidad:**" not in voice:
+                    voice = voice.split("\n\n**Oportunidad:**")[0] + "\n\n" + _default_opportunity(stats, parsed.intents)
             except LLMUnavailableError as exc:
                 error = str(exc)
                 voice = _fallback_voice(evidence)
