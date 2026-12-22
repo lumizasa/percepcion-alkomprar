@@ -32,6 +32,11 @@ conversación alrededor de la campaña del Mundial con Richard Ríos, pero esos 
 tienda. Desde agosto el balance es negativo, y empeora en la Temporada 2 (Black Days, Black Friday y Navidad).
 Noviembre es el peor mes.
 
+**Cómo leer la comparación entre temporadas.** Parte de la caída se debe a la mezcla de fuentes: en la Temporada 1
+pesan más los comentarios de YouTube (74 de 107 opiniones de clientes) y en la Temporada 2 las reseñas de Google Maps
+(24 de 36), que son mucho más críticas. Solo en Google Maps, el índice neto pasa de −66,7 a −70,8, un cambio pequeño. Lo
+que sí crece dentro de la misma fuente son las quejas de entregas: de 7 de 30 reseñas (23 %) a 13 de 24 (54 %).
+
 ## 3. Principales quejas (comentarios no positivos de clientes)
 
 | Motivo | Total | Temporada 1 | Temporada 2 |
@@ -66,8 +71,10 @@ alcance pero no conversación. Entre las promociones, los cupones y bonos concre
   impulsados por "Gangas" y "Mega Tecno".
 - **En toda la ventana:** Electrodomésticos (145 menciones, 6,5 M vistas) y Celulares (107, 6,6 M). **Kalley**, la marca
   propia, es la marca más mostrada (125 menciones, 5,3 M vistas).
-- **Mejores comentarios:** Electrodomésticos y Televisores, con comentarios positivos sobre variedad, combos y precio.
-  Ojo: hay pocas menciones de clientes por categoría, así que es una señal y no una medición.
+- **Mejores comentarios:** ninguna categoría tiene más comentarios positivos que negativos entre clientes.
+  Electrodomésticos reúne la muestra más grande (16 opiniones: 12,5 % positivas y 68,8 % negativas) y Televisores tiene
+  solo 6 (16,7 % y 50,0 %). De los 40 comentarios positivos, 37 no mencionan una categoría: elogian la atención, la
+  tienda o la campaña del Mundial.
 
 ## 6. Oportunidades para Mercadeo
 
